@@ -62,3 +62,30 @@ div:has(#Desktop_PanelContainer_Id):not(:has(#main-view, #Desktop_LeftSidebar_Id
   box-sizing: border-box;
   padding-right: 64px !important;
 }
+
+/* Match Spotify's translucent library chips over the Sharmanka background. */
+:is(#global-nav-bar, [data-testid="global-nav-bar"]) :is([data-testid="home-button"], [data-testid="user-widget-link"]),
+:is(#Desktop_LeftSidebar_Id, [data-testid="left-sidebar"]) button:is([aria-label="Создать"], [aria-label="Create"]),
+button[class*="-legacy-button-secondary"],
+button[class*="-chip"]:not(:is([aria-checked="true"], [aria-pressed="true"], [aria-selected="true"], [data-selected="true"])),
+:is(input, textarea):is([data-testid="search-input"], [class*="-form-input"], [type="search"]) {
+  --sharmanka-control-fill: rgb(255 255 255 / 10%);
+  --sharmanka-control-edge: rgb(255 255 255 / 8%);
+  background-color: var(--sharmanka-control-fill) !important;
+  box-shadow: inset 0 0 0 1px var(--sharmanka-control-edge) !important;
+
+  &:hover:not(:disabled, [aria-disabled="true"]) {
+    --sharmanka-control-fill: rgb(255 255 255 / 15%);
+    --sharmanka-control-edge: rgb(255 255 255 / 14%);
+  }
+
+  &:active:not(:disabled, [aria-disabled="true"]) {
+    --sharmanka-control-fill: rgb(255 255 255 / 19%);
+  }
+
+  &:focus-visible,
+  &:is(input, textarea):focus {
+    --sharmanka-control-fill: rgb(255 255 255 / 16%);
+    --sharmanka-control-edge: rgb(255 255 255 / 55%);
+  }
+}
