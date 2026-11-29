@@ -212,13 +212,25 @@ function installPlaybackBridge(playbackEvent) {
   const likedSongsLabel = /liked songs|любимые треки|любимых треков|понравившиеся треки/iu;
   const playlistLabel = /^(?:add to (?:a )?playlist|добавить в плейлист)$/iu;
 
+  function getNowPlayingWidget() {
+    return byTestId('now-playing-widget-v2') || byTestId('now-playing-widget');
+  }
+
   function getTrackLink(widget) {
     return widget && (byTestId('context-item-link', widget) || widget.querySelector('a[href*="/track/"]'));
   }
 
-  function getLikeControl(widget = byTestId('now-playing-widget')) {
+  function getTrackKey(widget, link = getTrackLink(widget)) {
+    if (!/^\/(?:intl-[^/]+\/)?(?:track|album)\//.test(link?.pathname || '')) return null;
+    // The newer widget links to the album. Include the song name so tracks on
+    // the same album still get distinct keys when a like command is in flight.
+    return JSON.stringify([link.pathname, link.textContent.trim()]);
+  }
+
+  function getLikeControl(widget = getNowPlayingWidget()) {
     const link = getTrackLink(widget);
-    if (adPlaying || observedPlayer?.querySelector(adMarker) || !link?.pathname.includes('/track/')) return null;
+    const trackKey = getTrackKey(widget, link);
+    if (adPlaying || observedPlayer?.querySelector(adMarker) || !trackKey) return null;
     const control = Array.from(widget.querySelectorAll('button')).find(button => {
       const label = button.getAttribute('aria-label') || '';
       return button.dataset.testid === 'add-button' || likedSongsLabel.test(label) || playlistLabel.test(label);
@@ -227,15 +239,15 @@ function installPlaybackBridge(playbackEvent) {
     const label = control.getAttribute('aria-label') || '';
     const checked = control.getAttribute('aria-checked') ?? control.getAttribute('aria-pressed');
     if (checked === 'false' || checked === 'true') {
-      return { control, permalink: link.href, liked: checked === 'true', playlist: checked === 'true' && playlistLabel.test(label) };
+      return { control, trackKey, liked: checked === 'true', playlist: checked === 'true' && playlistLabel.test(label) };
     }
     if (!likedSongsLabel.test(label)) return null;
-    return { control, permalink: link.href, liked: /^(?:remove|убрать|удалить)/iu.test(label), playlist: false };
+    return { control, trackKey, liked: /^(?:remove|убрать|удалить)/iu.test(label), playlist: false };
   }
 
   function reportLike(widget) {
     const current = getLikeControl(widget);
-    if (!current?.playlist || current.permalink !== playlistLike?.permalink) playlistLike = null;
+    if (!current?.playlist || current.trackKey !== playlistLike?.trackKey) playlistLike = null;
     const liked = playlistLike?.liked ?? current?.liked ?? null;
     if (liked === previousLiked) return;
     previousLiked = liked;
@@ -246,40 +258,49 @@ function installPlaybackBridge(playbackEvent) {
     return document.getElementById('curation-sheet-list')?.closest('form');
   }
 
-  async function toggleLike(permalink) {
+  function getLikedSongsRow(picker) {
+    return picker?.querySelector('[id="listrow-title-spotify:collection:tracks"], [id="spotify:collection:tracks"], [id="spotify:collection"]')
+      ?.closest('[role="menuitemcheckbox"]') ?? Array.from(picker?.querySelectorAll('[role="menuitemcheckbox"]') ?? [])
+        .find(item => /^(?:liked songs|любимые треки|понравившиеся треки)$/iu.test(item.getAttribute('aria-label')?.trim() || item.textContent.trim()));
+  }
+
+  async function toggleLike(trackKey) {
     const current = getLikeControl();
-    if (!current || current.permalink !== permalink || getPlaylistPicker()) return;
+    if (!current || current.trackKey !== trackKey || getPlaylistPicker()) return;
     current.control.click();
 
     // Spotify's plus button may open a playlist picker.
     // Change only the Liked Songs row, even when the track is in other playlists.
-    for (let attempt = 0; attempt < 15; attempt++) {
+    for (let attempt = 0; attempt < 40; attempt++) {
       await new Promise(resolve => setTimeout(resolve, 50));
       const next = getLikeControl();
-      if (next?.permalink !== permalink) return;
+      if (next?.trackKey !== trackKey) return;
       const picker = getPlaylistPicker();
       if (!picker && next.liked !== current.liked) return;
-      const row = picker?.querySelector('[id="spotify:collection:tracks"], [id="spotify:collection"]')
-        ?.closest('[role="menuitemcheckbox"]') ?? Array.from(picker?.querySelectorAll('[role="menuitemcheckbox"]') ?? [])
-          .find(item => /^(?:liked songs|любимые треки|понравившиеся треки)$/iu.test(item.getAttribute('aria-label')?.trim() || item.textContent.trim()));
+      const row = getLikedSongsRow(picker);
       if (!row || !canUseMode(row)) continue;
       const checked = row.getAttribute('aria-checked');
       if (checked !== 'true' && checked !== 'false') return;
+      const selected = checked === 'false';
       row.click();
-      // React adds the submit button only after a membership change is selected.
-      await new Promise(resolve => setTimeout(resolve, 50));
-      const done = picker.querySelector('button[type="submit"]');
-      if (picker !== getPlaylistPicker() || getLikeControl()?.permalink !== permalink ||
-          row.getAttribute('aria-checked') === checked || !canUseMode(done)) return;
-      done.click();
-      playlistLike = { permalink, liked: checked === 'false' };
-      reportLike();
+      // React can replace the row as the picker loads or moves it. Check the
+      // current row and submit button in the same form before confirming.
+      for (let attempt = 0; attempt < 20; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 50));
+        if (picker !== getPlaylistPicker() || getLikeControl()?.trackKey !== trackKey) return;
+        const done = picker.querySelector('button[type="submit"]');
+        if (!canUseMode(done) || getLikedSongsRow(picker)?.getAttribute('aria-checked') !== String(selected)) continue;
+        done.click();
+        playlistLike = { trackKey, liked: selected };
+        reportLike();
+        break;
+      }
       return;
     }
   }
 
   function reportPlayback() {
-    const widget = byTestId('now-playing-widget');
+    const widget = getNowPlayingWidget();
     // Restrict detection to the player so sponsored catalog items do not mute music.
     const player = byTestId('now-playing-bar') || widget;
     if (player !== observedPlayer) {
@@ -305,6 +326,7 @@ function installPlaybackBridge(playbackEvent) {
         title,
         artist: artistLinks.map(link => link.textContent.trim()).join(', ') || metadata?.artist || '',
         cover: artwork?.src || metadata?.artwork?.at(-1)?.src || null,
+        trackKey: getTrackKey(widget, trackLink),
         permalink: trackLink?.href || null,
         artistUrl: artistLinks[0]?.href || null
       };

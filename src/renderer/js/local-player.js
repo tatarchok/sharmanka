@@ -1457,7 +1457,7 @@ class UniversalPlayerManager {
       likeBtn.dataset.busy = '1';
       try {
         if (service === 'spotify') {
-          await this.callWebview(service, 'toggleLike', this.serviceMetadata[service].permalink);
+          await this.callWebview(service, 'toggleLike', this.serviceMetadata[service].trackKey);
           return;
         }
         // Other service bridges return the updated state after clicking.
