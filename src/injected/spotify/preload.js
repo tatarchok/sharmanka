@@ -87,6 +87,8 @@ function installPlaybackBridge(playbackEvent) {
   let previousState;
   let previousProgress;
   let previousModes;
+  let previousLiked;
+  let playlistLike;
   let adPlaying = false;
   let observedPlayer;
 
@@ -207,6 +209,75 @@ function installPlaybackBridge(playbackEvent) {
 
   const adObserver = new MutationObserver(reportAd);
 
+  const likedSongsLabel = /liked songs|любимые треки|любимых треков|понравившиеся треки/iu;
+  const playlistLabel = /^(?:add to (?:a )?playlist|добавить в плейлист)$/iu;
+
+  function getTrackLink(widget) {
+    return widget && (byTestId('context-item-link', widget) || widget.querySelector('a[href*="/track/"]'));
+  }
+
+  function getLikeControl(widget = byTestId('now-playing-widget')) {
+    const link = getTrackLink(widget);
+    if (adPlaying || observedPlayer?.querySelector(adMarker) || !link?.pathname.includes('/track/')) return null;
+    const control = Array.from(widget.querySelectorAll('button')).find(button => {
+      const label = button.getAttribute('aria-label') || '';
+      return button.dataset.testid === 'add-button' || likedSongsLabel.test(label) || playlistLabel.test(label);
+    });
+    if (!canUseMode(control)) return null;
+    const label = control.getAttribute('aria-label') || '';
+    const checked = control.getAttribute('aria-checked') ?? control.getAttribute('aria-pressed');
+    if (checked === 'false' || checked === 'true') {
+      return { control, permalink: link.href, liked: checked === 'true', playlist: checked === 'true' && playlistLabel.test(label) };
+    }
+    if (!likedSongsLabel.test(label)) return null;
+    return { control, permalink: link.href, liked: /^(?:remove|убрать|удалить)/iu.test(label), playlist: false };
+  }
+
+  function reportLike(widget) {
+    const current = getLikeControl(widget);
+    if (!current?.playlist || current.permalink !== playlistLike?.permalink) playlistLike = null;
+    const liked = playlistLike?.liked ?? current?.liked ?? null;
+    if (liked === previousLiked) return;
+    previousLiked = liked;
+    report('like', { liked });
+  }
+
+  function getPlaylistPicker() {
+    return document.getElementById('curation-sheet-list')?.closest('form');
+  }
+
+  async function toggleLike(permalink) {
+    const current = getLikeControl();
+    if (!current || current.permalink !== permalink || getPlaylistPicker()) return;
+    current.control.click();
+
+    // Spotify's plus button may open a playlist picker.
+    // Change only the Liked Songs row, even when the track is in other playlists.
+    for (let attempt = 0; attempt < 15; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+      const next = getLikeControl();
+      if (next?.permalink !== permalink) return;
+      const picker = getPlaylistPicker();
+      if (!picker && next.liked !== current.liked) return;
+      const row = picker?.querySelector('[id="spotify:collection:tracks"], [id="spotify:collection"]')
+        ?.closest('[role="menuitemcheckbox"]') ?? Array.from(picker?.querySelectorAll('[role="menuitemcheckbox"]') ?? [])
+          .find(item => /^(?:liked songs|любимые треки|понравившиеся треки)$/iu.test(item.getAttribute('aria-label')?.trim() || item.textContent.trim()));
+      if (!row || !canUseMode(row)) continue;
+      const checked = row.getAttribute('aria-checked');
+      if (checked !== 'true' && checked !== 'false') return;
+      row.click();
+      // React adds the submit button only after a membership change is selected.
+      await new Promise(resolve => setTimeout(resolve, 50));
+      const done = picker.querySelector('button[type="submit"]');
+      if (picker !== getPlaylistPicker() || getLikeControl()?.permalink !== permalink ||
+          row.getAttribute('aria-checked') === checked || !canUseMode(done)) return;
+      done.click();
+      playlistLike = { permalink, liked: checked === 'false' };
+      reportLike();
+      return;
+    }
+  }
+
   function reportPlayback() {
     const widget = byTestId('now-playing-widget');
     // Restrict detection to the player so sponsored catalog items do not mute music.
@@ -225,7 +296,7 @@ function installPlaybackBridge(playbackEvent) {
       reportAd();
     }
     const metadata = mediaSession?.metadata;
-    const trackLink = widget && (byTestId('context-item-link', widget) || widget.querySelector('a[href*="/track/"]'));
+    const trackLink = getTrackLink(widget);
     const artistLinks = widget ? Array.from(widget.querySelectorAll('a[href*="/artist/"]')) : [];
     const title = trackLink?.textContent.trim() || metadata?.title || '';
     if (title) {
@@ -250,6 +321,7 @@ function installPlaybackBridge(playbackEvent) {
       report('state', { isPlaying });
     }
     reportModes();
+    reportLike(widget);
 
     const { position, duration } = readTimeline();
     if (Number.isFinite(duration) && duration > 0) {
@@ -289,6 +361,7 @@ function installPlaybackBridge(playbackEvent) {
     next() { button('skip-forward')?.click(); },
     prev() { button('skip-back')?.click(); },
     toggleShuffle,
+    toggleLike,
     toggleRepeat() {
       const control = getModeButton('repeat');
       if (canUseMode(control)) control.click();

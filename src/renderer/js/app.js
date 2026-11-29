@@ -280,6 +280,7 @@ class AppController {
       if (isMainFrame && !isInPlace) {
         window.localPlayer.handleServiceBridgeMessage('spotify', 'state', { isPlaying: false });
         window.localPlayer.handleServiceBridgeMessage('spotify', 'modes', {});
+        window.localPlayer.handleServiceBridgeMessage('spotify', 'like', { liked: null });
         window.localPlayer.stopSpotifyAudio();
         window.localPlayer.setSpotifyAdPlaying(false);
       }
@@ -294,7 +295,7 @@ class AppController {
       if (channel !== 'spotify:playback') return;
       const [event, data] = args;
       if (event === 'ad' && typeof data?.isAd === 'boolean') window.localPlayer.setSpotifyAdPlaying(data.isAd);
-      if (['track', 'state', 'progress', 'modes'].includes(event) && data && typeof data === 'object') {
+      if (['track', 'state', 'progress', 'modes', 'like'].includes(event) && data && typeof data === 'object') {
         window.localPlayer.handleServiceBridgeMessage('spotify', event, data);
       }
     });

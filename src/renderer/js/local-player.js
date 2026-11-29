@@ -1403,7 +1403,6 @@ class UniversalPlayerManager {
     const artistEl = document.getElementById('player-track-artist');
     const artEl = document.getElementById('player-art-img');
     const placeholder = document.getElementById('player-art-placeholder');
-    const likeBtn = document.getElementById('player-like-btn');
     const downloadBtn = document.getElementById('player-download-btn');
 
     const serviceNames = {
@@ -1439,24 +1438,30 @@ class UniversalPlayerManager {
     this.pushOverlayState();
   }
 
-  // Heart in the player bar for SoundCloud / Yandex: mirrors and presses the site's own like button
+  // The common player heart reflects the active service's library.
   updateServiceLikeButton(service) {
     const likeBtn = document.getElementById('player-like-btn');
     if (!likeBtn) return;
     const liked = this.serviceMetadata[service]?.liked;
     if (liked === null || liked === undefined) {
       likeBtn.style.display = 'none';
+      likeBtn.onclick = null;
       return;
     }
     likeBtn.style.display = 'flex';
     likeBtn.classList.toggle('liked', !!liked);
-    likeBtn.setAttribute('aria-label', liked ? 'Убрать из «Мне нравится»' : 'Добавить в «Мне нравится»');
+    const collection = service === 'spotify' ? 'Любимые треки' : 'Мне нравится';
+    likeBtn.setAttribute('aria-label', liked ? `Убрать из «${collection}»` : `Добавить в «${collection}»`);
     likeBtn.onclick = async () => {
       if (likeBtn.dataset.busy) return;
       likeBtn.dataset.busy = '1';
-      // optimistic flip; the bridge reports the real state right after
-      likeBtn.classList.toggle('liked', !liked);
       try {
+        if (service === 'spotify') {
+          await this.callWebview(service, 'toggleLike', this.serviceMetadata[service].permalink);
+          return;
+        }
+        // Other service bridges return the updated state after clicking.
+        likeBtn.classList.toggle('liked', !liked);
         const result = await this.callWebview(service, 'toggleLike');
         if (result !== null && result !== undefined) {
           this.serviceMetadata[service].liked = result;
