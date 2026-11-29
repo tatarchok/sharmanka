@@ -4,6 +4,10 @@ const CHROME_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 
 
 // Expose secure API to renderer
 contextBridge.exposeInMainWorld('api', {
+  spotify: {
+    getAudioSource: () => ipcRenderer.invoke('spotify:audio-source')
+  },
+
   // Library & Config API
   library: {
     getConfig: () => ipcRenderer.invoke('config:get'),

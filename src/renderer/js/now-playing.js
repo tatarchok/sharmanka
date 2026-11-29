@@ -66,7 +66,7 @@ class NowPlayingView {
     slider.style.setProperty('--vol-percent', `${(vol * 100).toFixed(1)}%`);
 
     const btn = this.el('np-vol-btn');
-    btn.title = vol === 0 ? 'Включить звук' : 'Отключить звук';
+    btn.setAttribute('aria-label', vol === 0 ? 'Включить звук' : 'Отключить звук');
     const path = vol === 0
       ? 'm664-328-56-56 80-80-80-80 56-56 80 80 80-80 56 56-80 80 80 80-56 56-80-80-80 80ZM120-360v-240h160l200-200v640L280-360H120Zm80-80h114l126 126v-332L314-440H200v80Z'
       : vol < 0.5
@@ -99,7 +99,7 @@ class NowPlayingView {
         <div class="np-app-bg-image" id="np-app-bg-image"></div>
         <div class="np-app-bg-dim"></div>
       </div>
-      <button class="np-close-btn" id="np-close" title="Свернуть (Esc)">
+      <button class="np-close-btn" id="np-close" aria-label="Свернуть (Esc)">
         <svg xmlns="http://www.w3.org/2000/svg" height="26px" viewBox="0 -960 960 960" width="26px" fill="currentColor">
           <path d="M480-344 240-584l56-56 184 184 184-184 56 56-240 240Z"/>
         </svg>
@@ -116,7 +116,7 @@ class NowPlayingView {
 
           <div class="np-info">
             <span class="np-source-tag" id="np-source-badge"></span>
-            <div class="np-title" id="np-title" title="Открыть источник"></div>
+            <div class="np-title" id="np-title" aria-description="Открыть источник"></div>
             <div class="np-artist" id="np-artist"></div>
           </div>
 
@@ -132,23 +132,23 @@ class NowPlayingView {
           </div>
 
           <div class="np-controls">
-            <button class="np-ctrl" id="np-shuffle" title="Перемешать">
+            <button class="np-ctrl" id="np-shuffle" aria-label="Перемешать">
               <svg xmlns="http://www.w3.org/2000/svg" height="22px" viewBox="0 -960 960 960" width="22px" fill="currentColor">
                 <path d="M560-160v-80h104L537-367l57-57 126 124v-100h80v240H560Zm0-480v-80h240v240h-80v-104L594-458l-57-56 127-126H560ZM160-160l424-424 56 56-424 424h-56Zm0-480h56l184 184-56 56-184-184v-56Z"/>
               </svg>
             </button>
-            <button class="np-ctrl" id="np-prev" title="Предыдущий трек">
+            <button class="np-ctrl" id="np-prev" aria-label="Предыдущий трек">
               <svg xmlns="http://www.w3.org/2000/svg" height="30px" viewBox="0 -960 960 960" width="30px" fill="currentColor">
                 <path d="M220-240v-480h80v480h-80Zm520 0L380-480l360-240v480Z"/>
               </svg>
             </button>
-            <button class="np-ctrl np-ctrl-play" id="np-play" title="Воспроизведение"></button>
-            <button class="np-ctrl" id="np-next" title="Следующий трек">
+            <button class="np-ctrl np-ctrl-play" id="np-play" aria-label="Воспроизведение"></button>
+            <button class="np-ctrl" id="np-next" aria-label="Следующий трек">
               <svg xmlns="http://www.w3.org/2000/svg" height="30px" viewBox="0 -960 960 960" width="30px" fill="currentColor">
                 <path d="M660-240v-480h80v480h-80ZM220-240v-480l360 240-360 240Z"/>
               </svg>
             </button>
-            <button class="np-ctrl" id="np-repeat" title="Повтор">
+            <button class="np-ctrl" id="np-repeat" aria-label="Повтор">
               <svg xmlns="http://www.w3.org/2000/svg" height="22px" viewBox="0 -960 960 960" width="22px" fill="currentColor">
                 <path d="M280-160v-80h400q50 0 85-35t35-85v-200h-80v200q0 17-11.5 28.5T680-320H280v-80L160-280l120 120Zm400-480v80H280q-50 0-85 35t-35 85v200h80v-200q0-17 11.5-28.5T280-640h400v80l120-120-120-120Z"/>
               </svg>
@@ -156,7 +156,7 @@ class NowPlayingView {
           </div>
 
           <div class="np-volume" id="np-volume">
-            <button class="np-vol-btn" id="np-vol-btn" title="Отключить звук"></button>
+            <button class="np-vol-btn" id="np-vol-btn" aria-label="Отключить звук"></button>
             <input class="vol-slider np-vol-slider" id="np-vol-slider" type="range" min="0" max="1" step="0.01" value="0.8" />
           </div>
         </div>
@@ -180,7 +180,7 @@ class NowPlayingView {
     const artWrap = document.getElementById('player-art-wrap');
     if (artWrap) {
       artWrap.classList.add('clickable');
-      artWrap.title = 'Открыть на весь экран';
+      artWrap.setAttribute('aria-label', 'Открыть на весь экран');
       artWrap.addEventListener('click', () => this.open());
     }
   }
@@ -310,14 +310,17 @@ class NowPlayingView {
     this.el('np-play').innerHTML = isPlaying
       ? `<svg xmlns="http://www.w3.org/2000/svg" height="34px" viewBox="0 -960 960 960" width="34px" fill="currentColor"><path d="M560-200v-560h160v560H560Zm-320 0v-560h160v560H240Z"/></svg>`
       : `<svg xmlns="http://www.w3.org/2000/svg" height="34px" viewBox="0 -960 960 960" width="34px" fill="currentColor"><path d="M320-200v-560l440 280-440 280Z"/></svg>`;
-    this.el('np-play').title = isPlaying ? 'Пауза' : 'Воспроизведение';
+    this.el('np-play').setAttribute('aria-label', isPlaying ? 'Пауза' : 'Воспроизведение');
 
     const shuffleBtn = document.getElementById('ctrl-shuffle');
+    this.el('np-shuffle').disabled = !!shuffleBtn?.disabled;
     this.el('np-shuffle').classList.toggle('active', !!shuffleBtn?.classList.contains('active'));
+    this.el('np-shuffle').setAttribute('aria-label', shuffleBtn?.getAttribute('aria-label') || 'Перемешать');
     const repeatBtn = document.getElementById('ctrl-repeat');
+    this.el('np-repeat').disabled = !!repeatBtn?.disabled;
     this.el('np-repeat').classList.toggle('active', !!repeatBtn?.classList.contains('active'));
     this.el('np-repeat').classList.toggle('repeat-one', !!repeatBtn?.classList.contains('repeat-one'));
-    this.el('np-repeat').title = repeatBtn?.title || 'Повтор';
+    this.el('np-repeat').setAttribute('aria-label', repeatBtn?.getAttribute('aria-label') || 'Повтор');
 
     if (this.isOpen) this.loadLyricsIfNeeded();
   }

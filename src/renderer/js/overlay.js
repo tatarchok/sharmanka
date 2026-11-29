@@ -27,6 +27,7 @@
     }
 
     playBtn.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" height="16px" viewBox="0 -960 960 960" width="16px" fill="currentColor">${data.isPlaying ? PAUSE_ICON : PLAY_ICON}</svg>`;
+    playBtn.setAttribute('aria-label', data.isPlaying ? 'Пауза' : 'Воспроизведение');
   }
 
   window.overlayApi.onTrackData(render);
@@ -38,7 +39,7 @@
   // Cover, title and artist bring the main window back
   for (const el of [document.getElementById('overlay-art-wrap'), titleEl, artistEl]) {
     el.classList.add('overlay-restore');
-    el.title = 'Развернуть Sharmanka';
+    el.setAttribute('aria-description', 'Развернуть Sharmanka');
     el.addEventListener('click', () => window.overlayApi.restoreMain());
   }
 })();

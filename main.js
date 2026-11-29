@@ -30,6 +30,7 @@ const { remoteStorage, RemoteStorage, isRemotePath, canonicalUrl, urlPath } = re
 const REAL_CHROME_VERSION = process.versions.chrome || '131.0.0.0';
 const REAL_CHROME_MAJOR = REAL_CHROME_VERSION.split('.')[0];
 const CHROME_UA = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${REAL_CHROME_VERSION} Safari/537.36`;
+const SPOTIFY_PARTITION = 'persist:spotify';
 
 // Chromium switches for DRM, widevine, autoplay, and automation bypass
 app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
@@ -52,6 +53,7 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 let mainWindow = null;
+let spotifyGuest = null;
 let tray = null;
 let configStore = null;
 let libraryManager = null;
@@ -73,6 +75,26 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       webviewTag: true
     }
+  });
+
+  const spotifyStyle = fs.readFileSync(path.join(__dirname, 'src', 'injected', 'spotify', 'spotify.css'), 'utf8');
+  const disableButtonTooltips = fs.readFileSync(path.join(__dirname, 'src', 'injected', 'disable-button-tooltips.js'), 'utf8');
+  const serviceHosts = new Set(['open.spotify.com', 'soundcloud.com', 'www.soundcloud.com', 'music.yandex.ru', 'music.yandex.com']);
+  const buttonTooltipStyles = 'html:has(:is(button, [role="button"], [role="tab"]):hover) :is([role="tooltip"], .tooltip, [data-testid="tooltip"]) { display: none !important; }';
+  mainWindow.webContents.on('did-attach-webview', (_event, guest) => {
+    if (guest.session === session.fromPartition(SPOTIFY_PARTITION)) {
+      spotifyGuest = guest;
+      guest.once('destroyed', () => { if (spotifyGuest === guest) spotifyGuest = null; });
+    }
+    guest.on('dom-ready', () => {
+      const url = guest.getURL();
+      if (!URL.canParse(url)) return;
+      const { hostname, origin } = new URL(url);
+      if (!serviceHosts.has(hostname)) return;
+      guest.executeJavaScript(disableButtonTooltips).catch(() => {});
+      const styles = guest === spotifyGuest && origin === 'https://open.spotify.com' ? `${spotifyStyle}\n${buttonTooltipStyles}` : buttonTooltipStyles;
+      guest.insertCSS(styles, { cssOrigin: 'user' }).catch(() => {});
+    });
   });
 
   mainWindow.loadFile(path.join(__dirname, 'src', 'renderer', 'index.html'));
@@ -153,6 +175,8 @@ async function setupSessions() {
 
   const scSession = session.fromPartition('persist:soundcloud');
   const ymSession = session.fromPartition('persist:yandexmusic');
+  const spotifySession = session.fromPartition(SPOTIFY_PARTITION);
+  spotifySession.setUserAgent(CHROME_UA);
 
   applyUserAgentAndSecurity(session.defaultSession);
   applyUserAgentAndSecurity(scSession);
@@ -190,6 +214,18 @@ async function setupSessions() {
 
 // Global web-contents handler for popups and login windows
 app.on('web-contents-created', (_event, contents) => {
+  if (contents.session === session.fromPartition(SPOTIFY_PARTITION)) {
+    contents.setWindowOpenHandler(({ url }) => {
+      const target = URL.canParse(url) ? new URL(url) : null;
+      const loginHosts = ['accounts.spotify.com', 'accounts.google.com', 'appleid.apple.com', 'www.facebook.com'];
+      if (target?.protocol === 'https:' && loginHosts.includes(target.hostname)) {
+        return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true } };
+      }
+      if (target?.protocol === 'https:') shell.openExternal(url).catch(() => {});
+      return { action: 'deny' };
+    });
+    return;
+  }
   contents.setWindowOpenHandler(({ url }) => {
     // Deny ad, promo, and upsell popups
     if (
@@ -232,6 +268,14 @@ app.on('web-contents-created', (_event, contents) => {
 });
 
 function setupIpc() {
+  ipcMain.handle('spotify:audio-source', (event) => {
+    const host = mainWindow?.webContents;
+    if (!host || event.sender !== host || event.senderFrame !== host.mainFrame || !spotifyGuest || spotifyGuest.isDestroyed()) return null;
+    const url = spotifyGuest.getURL();
+    if (!URL.canParse(url) || new URL(url).origin !== 'https://open.spotify.com') return null;
+    return spotifyGuest.getMediaSourceId(host);
+  });
+
   // Proxy IPC
   ipcMain.handle('proxy:set-proxy', async (_event, proxyData) => {
     const { service, enabled, type, host, port, username, password, url } = proxyData;
@@ -621,7 +665,6 @@ function setupTray() {
   const rawIcon = nativeImage.createFromPath(iconPath);
   const trayIcon = rawIcon.resize({ width: 16, height: 16, quality: 'best' });
   tray = new Tray(trayIcon);
-  tray.setToolTip('Sharmanka');
 
   const contextMenu = Menu.buildFromTemplate([
     {

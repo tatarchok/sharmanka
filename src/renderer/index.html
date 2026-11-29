@@ -27,17 +27,17 @@
       <span>Sharmanka</span>
     </div>
     <div class="titlebar-controls">
-      <button class="titlebar-btn" id="btn-win-min" title="Свернуть">
+      <button class="titlebar-btn" id="btn-win-min" aria-label="Свернуть">
         <svg xmlns="http://www.w3.org/2000/svg" height="14px" viewBox="0 -960 960 960" width="14px" fill="currentColor">
           <path d="M240-120v-80h480v80H240Z"/>
         </svg>
       </button>
-      <button class="titlebar-btn" id="btn-win-max" title="Развернуть">
+      <button class="titlebar-btn" id="btn-win-max" aria-label="Развернуть">
         <svg xmlns="http://www.w3.org/2000/svg" height="12px" viewBox="0 -960 960 960" width="12px" fill="currentColor">
           <path d="M200-200v-560h560v560H200Zm80-80h400v-400H280v400Z"/>
         </svg>
       </button>
-      <button class="titlebar-btn close" id="btn-win-close" title="Закрыть">
+      <button class="titlebar-btn close" id="btn-win-close" aria-label="Закрыть">
         <svg xmlns="http://www.w3.org/2000/svg" height="14px" viewBox="0 -960 960 960" width="14px" fill="currentColor">
           <path d="m256-200-56-56 224-224-224-224 56-56 224 224 224-224 56 56-224 224 224 224-56 56-224-224-224 224Z"/>
         </svg>
@@ -51,7 +51,7 @@
     <aside class="app-sidebar" id="app-sidebar">
       <nav class="sidebar-nav">
         <!-- Tab 1: Library -->
-        <a class="nav-item active" data-tab="library" title="Медиатека">
+        <a class="nav-item active" data-tab="library" aria-label="Медиатека">
             <div class="nav-item-content">
               <div class="nav-icon">
                 <img class="nav-service-img" src="service_icon/mediateka.png" alt="Медиатека" />
@@ -60,7 +60,7 @@
           </a>
 
           <!-- Tab 2: SoundCloud -->
-          <a class="nav-item" data-tab="soundcloud" title="SoundCloud">
+          <a class="nav-item" data-tab="soundcloud" aria-label="SoundCloud">
             <div class="nav-item-content">
               <div class="nav-icon">
                 <img class="nav-service-img" src="service_icon/soundcloud.png" alt="SoundCloud" />
@@ -69,17 +69,24 @@
           </a>
 
           <!-- Tab 3: Yandex Music -->
-          <a class="nav-item" data-tab="yandex" title="Яндекс Музыка">
+          <a class="nav-item" data-tab="yandex" aria-label="Яндекс Музыка">
             <div class="nav-item-content">
               <div class="nav-icon">
                 <img class="nav-service-img" src="service_icon/yandex_music.png" alt="Яндекс Музыка" />
               </div>
             </div>
           </a>
+          <a class="nav-item" href="#view-spotify" data-tab="spotify" aria-label="Spotify">
+            <div class="nav-item-content">
+              <div class="nav-icon">
+                <img class="nav-service-img" src="service_icon/spotify.svg" alt="" />
+              </div>
+            </div>
+          </a>
         </nav>
 
         <div class="sidebar-footer">
-        <div class="settings-btn" id="btn-open-settings" title="Настройки">
+        <div class="settings-btn" id="btn-open-settings" aria-label="Настройки">
           <svg xmlns="http://www.w3.org/2000/svg" height="20px" viewBox="0 -960 960 960" width="20px" fill="currentColor">
             <path d="m370-80-16-128q-13-5-24.5-12T307-235l-119 50L78-375l103-78q-1-7-1-13.5v-27q0-6.5 1-13.5L78-585l110-190 119 50q11-8 23-15t24-12l16-128h220l16 128q13 5 24.5 12t22.5 15l119-50 110 190-103 78q1 7 1 13.5v27q0 6.5-2 13.5l103 78-110 190-118-50q-11 8-23 15t-24 12L590-80H370Zm112-280q50 0 85-35t35-85q0-50-35-85t-85-35q-50 0-85 35t-35 85q0 50 35 85t85 35Z"/>
           </svg>
@@ -138,7 +145,7 @@
                     </svg>
                     <input class="search-input" id="library-search-input" type="text" placeholder="Поиск">
                   </div>
-                  <button class="library-shuffle-btn" id="btn-library-shuffle" title="Включить треки из списка в случайном порядке">
+                  <button class="library-shuffle-btn" id="btn-library-shuffle" aria-label="Включить треки из списка в случайном порядке">
                     <svg xmlns="http://www.w3.org/2000/svg" height="16px" viewBox="0 -960 960 960" width="16px" fill="currentColor">
                       <path d="M560-160v-80h104L537-367l57-57 126 124v-100h80v240H560Zm0-480v-80h240v240h-80v-104L594-458l-57-56 127-126H560ZM160-160l424-424 56 56-424 424h-56Zm0-480h56l184 184-56 56-184-184v-56Z"/>
                     </svg>
@@ -150,7 +157,7 @@
                   <button class="filter-pill active" data-filter="all">Все треки</button>
                   <button class="filter-pill" data-filter="soundcloud">SoundCloud</button>
                   <button class="filter-pill" data-filter="local">Локальные</button>
-                  <button class="filter-pill" data-filter="noalbum" title="Треки, которые лежат прямо в папке медиатеки, не в папке альбома">Без альбома</button>
+                  <button class="filter-pill" data-filter="noalbum" aria-label="Треки, которые лежат прямо в папке медиатеки, не в папке альбома">Без альбома</button>
                   <button class="filter-pill" data-filter="liked">Избранное</button>
                 </div>
               </div>
@@ -232,19 +239,19 @@
                       </svg>
                       <span>Слушать альбом</span>
                     </button>
-                    <button class="btn-secondary" id="btn-edit-current-album" title="Редактировать название, артиста и обложку">
+                    <button class="btn-secondary" id="btn-edit-current-album" aria-label="Редактировать название, артиста и обложку">
                       <svg xmlns="http://www.w3.org/2000/svg" height="16px" viewBox="0 -960 960 960" width="16px" fill="currentColor">
                         <path d="M200-200h57l391-391-57-57-391 391v57Zm-80 80v-170l528-527q12-11 26.5-17t30.5-6q16 0 31 6t26 18l55 56q12 11 17.5 26t5.5 30q0 16-5.5 30.5T817-647L290-120H120Zm640-584-56-56 56 56Zm-141 85-28-29 57 57-29-28Z"/>
                       </svg>
                       <span>Редактировать</span>
                     </button>
-                    <button class="btn-secondary" id="btn-open-album-folder" title="Показать папку альбома в проводнике Windows">
+                    <button class="btn-secondary" id="btn-open-album-folder" aria-label="Показать папку альбома в проводнике Windows">
                       <svg xmlns="http://www.w3.org/2000/svg" height="16px" viewBox="0 -960 960 960" width="16px" fill="currentColor">
                         <path d="M160-160q-33 0-56.5-23.5T80-240v-480q0-33 23.5-56.5T160-800h240l80 80h320q33 0 56.5 23.5T880-640v400q0 33-23.5 56.5T800-160H160Zm0-80h640v-400H447l-80-80H160v480Zm0 0v-480 480Z"/>
                       </svg>
                       <span>Папка</span>
                     </button>
-                    <button class="btn-secondary" id="btn-delete-current-album" style="color: #f43f5e;" title="Удалить этот альбом из списка альбомов">
+                    <button class="btn-secondary" id="btn-delete-current-album" style="color: #f43f5e;" aria-label="Удалить этот альбом из списка альбомов">
                       <svg xmlns="http://www.w3.org/2000/svg" height="16px" viewBox="0 -960 960 960" width="16px" fill="currentColor">
                         <path d="M280-120q-33 0-56.5-23.5T200-200v-520h-40v-80h200v-40h240v40h200v80h-40v520q0 33-23.5 56.5T680-120H280Zm400-600H280v520h400v-520ZM360-280h80v-360h-80v360Zm160 0h80v-360h-80v360ZM280-720v520-520Z"/>
                       </svg>
@@ -344,7 +351,7 @@
         <!-- Tab 2: SoundCloud View -->
         <section class="tab-view" id="view-soundcloud">
           <div class="webview-wrapper">
-            <button class="service-reload-fab" id="btn-sc-reload" title="Перезагрузить страницу">
+            <button class="service-reload-fab" id="btn-sc-reload" aria-label="Перезагрузить страницу">
               <svg xmlns="http://www.w3.org/2000/svg" height="18px" viewBox="0 -960 960 960" width="18px" fill="currentColor">
                 <path d="M480-160q-134 0-227-93t-93-227q0-134 93-227t227-93q69 0 132 28.5T720-690v-110h80v280H520v-80h168q-32-56-87.5-88T480-720q-100 0-170 70t-70 170q0 100 70 170t170 70q77 0 139-44t87-116h84q-26 107-111 173.5T480-160Z"/>
               </svg>
@@ -373,12 +380,30 @@
         <!-- Tab 3: Yandex Music View -->
         <section class="tab-view" id="view-yandex">
           <div class="webview-wrapper">
-            <button class="service-reload-fab" id="btn-ym-reload" title="Перезагрузить страницу">
+            <button class="service-reload-fab" id="btn-ym-reload" aria-label="Перезагрузить страницу">
               <svg xmlns="http://www.w3.org/2000/svg" height="18px" viewBox="0 -960 960 960" width="18px" fill="currentColor">
                 <path d="M480-160q-134 0-227-93t-93-227q0-134 93-227t227-93q69 0 132 28.5T720-690v-110h80v280H520v-80h168q-32-56-87.5-88T480-720q-100 0-170 70t-70 170q0 100 70 170t170 70q77 0 139-44t87-116h84q-26 107-111 173.5T480-160Z"/>
               </svg>
             </button>
             <webview id="wv-yandex" partition="persist:yandexmusic" allowpopups allowtransparency="on" style="background: transparent !important;" plugins webpreferences="contextIsolation=no, plugins=true, webSecurity=false, transparent=true"></webview>
+          </div>
+        </section>
+
+        <section class="tab-view" id="view-spotify" aria-label="Spotify">
+          <div class="webview-wrapper">
+            <button class="service-reload-fab" id="btn-spotify-reload" aria-label="Перезагрузить Spotify">
+              <svg xmlns="http://www.w3.org/2000/svg" height="18px" viewBox="0 -960 960 960" width="18px" fill="currentColor">
+                <path d="M480-160q-134 0-227-93t-93-227q0-134 93-227t227-93q69 0 132 28.5T720-690v-110h80v280H520v-80h168q-32-56-87.5-88T480-720q-100 0-170 70t-70 170q0 100 70 170t170 70q77 0 139-44t87-116h84q-26 107-111 173.5T480-160Z"/>
+              </svg>
+            </button>
+            <webview id="wv-spotify" partition="persist:spotify" allowpopups allowtransparency="on" webpreferences="plugins=true, transparent=true"></webview>
+            <div class="service-error-overlay" id="spotify-error-overlay" style="display: none;" role="status">
+              <div class="service-error-card">
+                <h3 class="service-error-title">Не удалось открыть Spotify</h3>
+                <p class="service-error-desc" id="spotify-error-desc"></p>
+                <button class="btn-secondary" id="btn-spotify-retry">Повторить попытку</button>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -398,12 +423,12 @@
             <span class="player-artist" id="player-track-artist">Медиатека Sharmanka</span>
             <span class="player-source-tag source-local" id="player-source-badge">Медиатека</span>
           </div>
-          <button class="player-like-btn" id="player-like-btn" title="В избранное">
+          <button class="player-like-btn" id="player-like-btn" aria-label="В избранное">
             <svg xmlns="http://www.w3.org/2000/svg" height="18px" viewBox="0 -960 960 960" width="18px" fill="currentColor">
               <path d="m480-120-58-52q-101-91-167-157T150-447.5Q111-500 95.5-544.5T80-634q0-94 63-157t157-63q52 0 99 22t81 62q34-40 81-62t99-22q94 0 157 63t63 157q0 45-15.5 89.5T810-447.5q-39 52.5-105 118.5T538-172l-58 52Z"/>
             </svg>
           </button>
-          <button class="player-like-btn" id="player-download-btn" title="Скачать трек в медиатеку" style="display: none;">
+          <button class="player-like-btn" id="player-download-btn" aria-label="Скачать трек в медиатеку" style="display: none;">
             <svg xmlns="http://www.w3.org/2000/svg" height="18px" viewBox="0 -960 960 960" width="18px" fill="currentColor">
               <path d="M480-320 280-520l56-58 104 104v-326h80v326l104-104 56 58-280 200ZM240-160q-33 0-56.5-23.5T160-240v-120h80v120h480v-120h80v120q0 33-23.5 56.5T760-160H240Z"/>
             </svg>
@@ -412,27 +437,27 @@
 
         <div class="player-center">
           <div class="player-controls">
-            <button class="ctrl-btn" id="ctrl-shuffle" title="Перемешать">
+            <button class="ctrl-btn" id="ctrl-shuffle" aria-label="Перемешать">
               <svg xmlns="http://www.w3.org/2000/svg" height="18px" viewBox="0 -960 960 960" width="18px" fill="currentColor">
                 <path d="M560-160v-80h104L537-367l57-57 126 124v-100h80v240H560Zm0-480v-80h240v240h-80v-104L594-458l-57-56 127-126H560ZM160-160l424-424 56 56-424 424h-56Zm0-480h56l184 184-56 56-184-184v-56Z"/>
               </svg>
             </button>
-            <button class="ctrl-btn" id="ctrl-prev" title="Предыдущий трек">
+            <button class="ctrl-btn" id="ctrl-prev" aria-label="Предыдущий трек">
               <svg xmlns="http://www.w3.org/2000/svg" height="20px" viewBox="0 -960 960 960" width="20px" fill="currentColor">
                 <path d="M220-240v-480h80v480h-80Zm520 0L380-480l360-240v480Z"/>
               </svg>
             </button>
-            <button class="ctrl-btn ctrl-btn-play" id="ctrl-play" title="Воспроизведение">
+            <button class="ctrl-btn ctrl-btn-play" id="ctrl-play" aria-label="Воспроизведение">
               <svg xmlns="http://www.w3.org/2000/svg" height="22px" viewBox="0 -960 960 960" width="22px" fill="currentColor">
                 <path d="M320-200v-560l440 280-440 280Z"/>
               </svg>
             </button>
-            <button class="ctrl-btn" id="ctrl-next" title="Следующий трек">
+            <button class="ctrl-btn" id="ctrl-next" aria-label="Следующий трек">
               <svg xmlns="http://www.w3.org/2000/svg" height="20px" viewBox="0 -960 960 960" width="20px" fill="currentColor">
                 <path d="M660-240v-480h80v480h-80ZM220-240v-480l360 240-360 240Z"/>
               </svg>
             </button>
-            <button class="ctrl-btn" id="ctrl-repeat" title="Повтор">
+            <button class="ctrl-btn" id="ctrl-repeat" aria-label="Повтор">
               <svg xmlns="http://www.w3.org/2000/svg" height="18px" viewBox="0 -960 960 960" width="18px" fill="currentColor">
                 <path d="M280-160v-80h400q50 0 85-35t35-85v-200h-80v200q0 17-11.5 28.5T680-320H280v-80L160-280l120 120Zm400-480v80H280q-50 0-85 35t-35 85v200h80v-200q0-17 11.5-28.5T280-640h400v80l120-120-120-120Z"/>
               </svg>
@@ -452,12 +477,12 @@
         </div>
 
         <div class="player-right">
-          <button class="ctrl-btn player-tool-btn" id="btn-toggle-queue" title="Очередь воспроизведения">
+          <button class="ctrl-btn player-tool-btn" id="btn-toggle-queue" aria-label="Очередь воспроизведения">
             <svg xmlns="http://www.w3.org/2000/svg" height="20px" viewBox="0 -960 960 960" width="20px" fill="currentColor">
               <path d="M640-160q-50 0-85-35t-35-85q0-50 35-85t85-35q11 0 21 1.5t19 6.5v-328h200v80H760v360q0 50-35 85t-85 35ZM120-320v-80h320v80H120Zm0-160v-80h480v80H120Zm0-160v-80h480v80H120Z"/>
             </svg>
           </button>
-          <button class="ctrl-btn player-tool-btn" id="btn-open-equalizer" title="Эквалайзер">
+          <button class="ctrl-btn player-tool-btn" id="btn-open-equalizer" aria-label="Эквалайзер">
             <svg xmlns="http://www.w3.org/2000/svg" height="20px" viewBox="0 -960 960 960" width="20px" fill="currentColor">
               <path d="M160-160v-320h160v320H160Zm240 0v-640h160v640H400Zm240 0v-440h160v440H640Z"/>
             </svg>
@@ -489,13 +514,13 @@
             </div>
           </div>
           <div class="queue-actions">
-            <button class="queue-action-btn" id="btn-clear-queue" title="Очистить очередь">
+            <button class="queue-action-btn" id="btn-clear-queue" aria-label="Очистить очередь">
               <svg xmlns="http://www.w3.org/2000/svg" height="14px" viewBox="0 -960 960 960" width="14px" fill="currentColor">
                 <path d="M280-120q-33 0-56.5-23.5T200-200v-520h-40v-80h200v-40h240v40h200v80h-40v520q0 33-23.5 56.5T760-120H280Zm480-600H280v520h480v-520ZM360-280h80v-360h-80v360Zm160 0h80v-360h-80v360ZM280-720v520-520Z"/>
               </svg>
               <span>Очистить</span>
             </button>
-            <button class="queue-close-btn" id="btn-close-queue" title="Закрыть">
+            <button class="queue-close-btn" id="btn-close-queue" aria-label="Закрыть">
               <svg xmlns="http://www.w3.org/2000/svg" height="18px" viewBox="0 -960 960 960" width="18px" fill="currentColor">
                 <path d="m256-200-56-56 224-224-224-224 56-56 224 224 224-224 56 56-224 224 224 224-56 56-224-224-224 224Z"/>
               </svg>
@@ -547,12 +572,12 @@
             </div>
           </div>
           <div class="queue-actions">
-            <label class="eq-switch" title="Включить / выключить эквалайзер">
+            <label class="eq-switch" aria-label="Включить / выключить эквалайзер">
               <input type="checkbox" id="eq-toggle-enable" checked />
               <span class="eq-switch-track"><span class="eq-switch-thumb"></span></span>
               <span class="eq-switch-label" id="eq-switch-label">Вкл</span>
             </label>
-            <button class="queue-close-btn" id="btn-close-equalizer-modal" title="Закрыть">
+            <button class="queue-close-btn" id="btn-close-equalizer-modal" aria-label="Закрыть">
               <svg xmlns="http://www.w3.org/2000/svg" height="18px" viewBox="0 -960 960 960" width="18px" fill="currentColor">
                 <path d="m256-200-56-56 224-224-224-224 56-56 224 224 224-224 56 56-224 224 224 224-56 56-224-224-224 224Z"/>
               </svg>
@@ -567,7 +592,7 @@
 
           <div class="eq-presets-head">
             <span class="eq-presets-title">Пресеты</span>
-            <button class="queue-link-btn" id="btn-eq-reset" title="Все полосы на 0 dB">Сбросить</button>
+            <button class="queue-link-btn" id="btn-eq-reset" aria-label="Все полосы на 0 dB">Сбросить</button>
           </div>
           <div class="eq-presets-wrap" id="eq-presets-container">
             <button class="eq-preset-chip active" data-preset="flat">Обычный</button>
@@ -725,7 +750,7 @@
 
       <!-- Content -->
       <section class="settings-content">
-        <button class="settings-close-btn" id="btn-close-settings" title="Закрыть (Esc)">
+        <button class="settings-close-btn" id="btn-close-settings" aria-label="Закрыть (Esc)">
           <svg xmlns="http://www.w3.org/2000/svg" height="18px" viewBox="0 -960 960 960" width="18px" fill="currentColor"><path d="m256-200-56-56 224-224-224-224 56-56 224 224 224-224 56 56-224 224 224 224-56 56-224-224-224 224Z"/></svg>
         </button>
 
@@ -748,10 +773,10 @@
                   <svg xmlns="http://www.w3.org/2000/svg" height="16px" viewBox="0 -960 960 960" width="16px" fill="currentColor"><path d="M160-160q-33 0-56.5-23.5T80-240v-480q0-33 23.5-56.5T160-800h240l80 80h320q33 0 56.5 23.5T880-640v400q0 33-23.5 56.5T800-160H160Zm0-80h640v-400H447l-80-80H160v480Zm0 0v-480 480Z"/></svg>
                   <span>Выбрать</span>
                 </button>
-                <button class="set-btn set-btn-icon" id="btn-settings-rescan-folder" title="Пересканировать медиатеку">
+                <button class="set-btn set-btn-icon" id="btn-settings-rescan-folder" aria-label="Пересканировать медиатеку">
                   <svg xmlns="http://www.w3.org/2000/svg" height="16px" viewBox="0 -960 960 960" width="16px" fill="currentColor"><path d="M480-160q-134 0-227-93t-93-227q0-134 93-227t227-93q69 0 132 28.5T720-690v-110h80v280H520v-80h168q-32-56-87.5-88T480-720q-100 0-170 70t-70 170q0 100 70 170t170 70q77 0 139-44t87-116h84q-26 107-111 173.5T480-160Z"/></svg>
                 </button>
-                <button class="set-btn set-btn-icon set-btn-danger" id="btn-settings-clear-folder" title="Убрать папку из медиатеки">
+                <button class="set-btn set-btn-icon set-btn-danger" id="btn-settings-clear-folder" aria-label="Убрать папку из медиатеки">
                   <svg xmlns="http://www.w3.org/2000/svg" height="16px" viewBox="0 -960 960 960" width="16px" fill="currentColor"><path d="m256-200-56-56 224-224-224-224 56-56 224 224 224-224 56 56-224 224 224 224-56 56-224-224-224 224Z"/></svg>
                 </button>
               </div>
@@ -826,15 +851,15 @@
             <div class="set-group-title">Акцентный цвет</div>
             <div class="set-row set-row-stack">
               <div class="color-palette-presets" id="color-palette-presets">
-                <button type="button" class="color-preset-btn active" data-color="#6366f1" title="Индиго" style="background: #6366f1;"></button>
-                <button type="button" class="color-preset-btn" data-color="#0ea5e9" title="Электрик блю" style="background: #0ea5e9;"></button>
-                <button type="button" class="color-preset-btn" data-color="#10b981" title="Изумруд" style="background: #10b981;"></button>
-                <button type="button" class="color-preset-btn" data-color="#f43f5e" title="Малиновый" style="background: #f43f5e;"></button>
-                <button type="button" class="color-preset-btn" data-color="#f59e0b" title="Янтарный" style="background: #f59e0b;"></button>
-                <button type="button" class="color-preset-btn" data-color="#a855f7" title="Фиолетовый" style="background: #a855f7;"></button>
-                <button type="button" class="color-preset-btn" data-color="#ec4899" title="Розовый" style="background: #ec4899;"></button>
-                <button type="button" class="color-preset-btn" data-color="#ffffff" title="Монохром" style="background: #ffffff;"></button>
-                <label class="color-custom-btn" title="Свой цвет">
+                <button type="button" class="color-preset-btn active" data-color="#6366f1" aria-label="Индиго" style="background: #6366f1;"></button>
+                <button type="button" class="color-preset-btn" data-color="#0ea5e9" aria-label="Электрик блю" style="background: #0ea5e9;"></button>
+                <button type="button" class="color-preset-btn" data-color="#10b981" aria-label="Изумруд" style="background: #10b981;"></button>
+                <button type="button" class="color-preset-btn" data-color="#f43f5e" aria-label="Малиновый" style="background: #f43f5e;"></button>
+                <button type="button" class="color-preset-btn" data-color="#f59e0b" aria-label="Янтарный" style="background: #f59e0b;"></button>
+                <button type="button" class="color-preset-btn" data-color="#a855f7" aria-label="Фиолетовый" style="background: #a855f7;"></button>
+                <button type="button" class="color-preset-btn" data-color="#ec4899" aria-label="Розовый" style="background: #ec4899;"></button>
+                <button type="button" class="color-preset-btn" data-color="#ffffff" aria-label="Монохром" style="background: #ffffff;"></button>
+                <label class="color-custom-btn" aria-label="Свой цвет">
                   <input type="color" id="accent-color-picker" value="#6366f1" />
                   <svg xmlns="http://www.w3.org/2000/svg" height="16px" viewBox="0 -960 960 960" width="16px" fill="currentColor"><path d="M440-440H200v-80h240v-240h80v240h240v80H520v240h-80v-240Z"/></svg>
                 </label>
@@ -1067,7 +1092,7 @@
                 </svg>
                 <span>Выбрать с ПК</span>
               </button>
-              <button class="btn-secondary" id="btn-edit-remove-cover" type="button" style="font-size: 12px; padding: 6px 12px; color: #f43f5e;" title="Сбросить обложку">
+              <button class="btn-secondary" id="btn-edit-remove-cover" type="button" style="font-size: 12px; padding: 6px 12px; color: #f43f5e;" aria-label="Сбросить обложку">
                 <span>Удалить обложку</span>
               </button>
             </div>
@@ -1139,7 +1164,7 @@
                 </svg>
                 <span>Выбрать с ПК</span>
               </button>
-              <button class="btn-secondary" id="btn-edit-track-remove-cover" type="button" style="font-size: 12px; padding: 6px 12px; color: #f43f5e;" title="Сбросить обложку">
+              <button class="btn-secondary" id="btn-edit-track-remove-cover" type="button" style="font-size: 12px; padding: 6px 12px; color: #f43f5e;" aria-label="Сбросить обложку">
                 <span>Удалить обложку</span>
               </button>
             </div>

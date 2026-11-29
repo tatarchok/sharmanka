@@ -1,12 +1,13 @@
 {
   "name": "music-hub",
   "productName": "Sharmanka",
-  "version": "1.0.1",
-  "description": "Sharmanka — music player for Windows: local library, SoundCloud and Yandex Music in one window",
+  "version": "1.1.0",
+  "description": "Sharmanka — Windows music player for your local library, SoundCloud, Yandex Music and Spotify",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "build": "electron-builder --win"
+    "build": "electron-builder --win --publish never",
+    "build:release": "electron-builder --win --x64 --publish never --config.afterSign=scripts/sign-widevine.cjs"
   },
   "build": {
     "appId": "com.sharmanka.app",
@@ -51,6 +52,7 @@
       "icon": "icon.ico"
     },
     "nsis": {
+      "artifactName": "Sharmanka-Setup-${version}.${ext}",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
@@ -59,12 +61,16 @@
       "installerIcon": "icon.ico",
       "uninstallerIcon": "icon.ico",
       "installerHeaderIcon": "icon.ico"
+    },
+    "portable": {
+      "artifactName": "Sharmanka-Portable-${version}.${ext}"
     }
   },
   "keywords": [
     "music",
     "soundcloud",
     "yandex-music",
+    "spotify",
     "player",
     "electron"
   ],

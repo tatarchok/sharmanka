@@ -8,7 +8,8 @@ class AppController {
     this.config = null;
     this.webviewsLoaded = {
       soundcloud: false,
-      yandex: false
+      yandex: false,
+      spotify: false
     };
 
     this.init();
@@ -86,6 +87,8 @@ class AppController {
       this.loadSoundcloudWebview();
     } else if (tabName === 'yandex' && !this.webviewsLoaded.yandex) {
       this.loadYandexWebview();
+    } else if (tabName === 'spotify' && !this.webviewsLoaded.spotify) {
+      this.loadSpotifyWebview();
     }
 
     // Save active tab
@@ -137,6 +140,15 @@ class AppController {
         this.spinReloadButton('btn-ym-reload', wv);
         wv.reload();
       }
+    });
+
+    document.getElementById('btn-spotify-reload')?.addEventListener('click', () => {
+      const wv = document.getElementById('wv-spotify');
+      this.spinReloadButton('btn-spotify-reload', wv);
+      wv.reload();
+    });
+    document.getElementById('btn-spotify-retry')?.addEventListener('click', () => {
+      document.getElementById('wv-spotify').loadURL('https://open.spotify.com/').catch(() => {});
     });
   }
 
@@ -258,6 +270,38 @@ class AppController {
     wv.addEventListener('dom-ready', injectScripts);
     wv.addEventListener('did-stop-loading', injectScripts);
     wv.addEventListener('did-navigate-in-page', injectScripts);
+  }
+
+  loadSpotifyWebview() {
+    const wv = document.getElementById('wv-spotify');
+    const overlay = document.getElementById('spotify-error-overlay');
+    const errorDescription = document.getElementById('spotify-error-desc');
+    wv.addEventListener('did-start-navigation', ({ isMainFrame, isInPlace }) => {
+      if (isMainFrame && !isInPlace) {
+        window.localPlayer.handleServiceBridgeMessage('spotify', 'state', { isPlaying: false });
+        window.localPlayer.handleServiceBridgeMessage('spotify', 'modes', {});
+        window.localPlayer.stopSpotifyAudio();
+        window.localPlayer.setSpotifyAdPlaying(false);
+      }
+    });
+    wv.addEventListener('did-start-loading', () => { overlay.style.display = 'none'; });
+    wv.addEventListener('did-fail-load', ({ isMainFrame, errorCode, errorDescription: reason }) => {
+      if (!isMainFrame || errorCode === -3) return;
+      errorDescription.textContent = `Проверьте подключение к Spotify (${reason}).`;
+      overlay.style.display = 'flex';
+    });
+    wv.addEventListener('ipc-message', ({ channel, args }) => {
+      if (channel !== 'spotify:playback') return;
+      const [event, data] = args;
+      if (event === 'ad' && typeof data?.isAd === 'boolean') window.localPlayer.setSpotifyAdPlaying(data.isAd);
+      if (['track', 'state', 'progress', 'modes'].includes(event) && data && typeof data === 'object') {
+        window.localPlayer.handleServiceBridgeMessage('spotify', event, data);
+      }
+    });
+    wv.addEventListener('media-started-playing', () => window.localPlayer.startSpotifyAudio());
+    wv.setAttribute('preload', new URL('../injected/spotify/preload.js', window.location.href).href);
+    this.webviewsLoaded.spotify = true;
+    wv.src = 'https://open.spotify.com/';
   }
 
   bindPlayerBarControls() {
@@ -959,11 +1003,11 @@ class AppController {
     row.hidden = displays.length < 2;
     const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     list.innerHTML = [
-      `<button type="button" class="set-segment overlay-display-btn" data-display="app" title="Мини-плеер появится на том экране, где было окно Sharmanka">
+      `<button type="button" class="set-segment overlay-display-btn" data-display="app" aria-label="Мини-плеер появится на том экране, где было окно Sharmanka">
         <span class="overlay-display-name">Где окно приложения</span>
       </button>`,
       ...displays.map(d => `
-        <button type="button" class="set-segment overlay-display-btn" data-display="${esc(d.id)}" data-selected="${d.selected ? 1 : 0}" title="${esc(d.label || `Монитор ${d.index}`)}">
+        <button type="button" class="set-segment overlay-display-btn" data-display="${esc(d.id)}" data-selected="${d.selected ? 1 : 0}" aria-label="${esc(d.label || `Монитор ${d.index}`)}">
           <span class="overlay-display-name">Монитор ${d.index}${d.primary ? ' · основной' : ''}</span>
           <span class="overlay-display-meta">${d.width}×${d.height}</span>
         </button>`)

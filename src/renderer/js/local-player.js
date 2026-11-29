@@ -11,13 +11,17 @@ class UniversalPlayerManager {
     this.isShuffle = false;
     this.repeatMode = 'none'; // 'none' | 'all' | 'one'
     
-    // Active playback source: 'local' | 'soundcloud' | 'yandex'
+    // Active playback source: 'local' or a key in serviceMetadata
     this.activeSource = 'local';
     this.isDraggingSeek = false;
     this.previousVolume = 0.8;
+    this.spotifyAudio = null;
+    this.spotifyAdPlaying = false;
+    this.spotifyVolumeReset = null;
     this.serviceMetadata = {
       soundcloud: { title: '', artist: '', cover: null, duration: 0, position: 0, isPlaying: false },
-      yandex: { title: '', artist: '', cover: null, duration: 0, position: 0, isPlaying: false }
+      yandex: { title: '', artist: '', cover: null, duration: 0, position: 0, isPlaying: false },
+      spotify: { title: '', artist: '', cover: null, duration: 0, position: 0, isPlaying: false }
     };
 
     // Equalizer state & Web Audio nodes
@@ -227,22 +231,113 @@ class UniversalPlayerManager {
 
   // Prevents multiple platforms from playing sound at the same time
   pauseAllExcept(source) {
+    if (source !== 'spotify') this.stopSpotifyAudio();
     if (source !== 'local' && this.audio && !this.audio.paused) {
       this.audio.pause();
     }
 
-    if (source !== 'soundcloud') {
-      if (this.serviceMetadata.soundcloud) {
-        this.serviceMetadata.soundcloud.isPlaying = false;
-      }
-      this.sendWebviewCommand('wv-soundcloud', 'pause');
+    for (const [service, metadata] of Object.entries(this.serviceMetadata)) {
+      if (service === source) continue;
+      metadata.isPlaying = false;
+      this.sendWebviewCommand(`wv-${service}`, 'pause');
     }
+  }
 
-    if (source !== 'yandex') {
-      if (this.serviceMetadata.yandex) {
-        this.serviceMetadata.yandex.isPlaying = false;
+  startSpotifyAudio() {
+    if (this.activeSource !== 'spotify' || this.spotifyAudio || this.spotifyAdPlaying) return;
+    const output = { stream: null, source: null, gain: null, connected: false };
+    this.spotifyAudio = output;
+    this.connectSpotifyAudio(output).catch(error => {
+      if (this.spotifyAudio !== output) return;
+      console.warn('Spotify audio processing unavailable:', error);
+      this.stopSpotifyAudio();
+      this.sendWebviewCommand('wv-spotify', 'setVolume', this.audio.volume);
+    });
+  }
+
+  async connectSpotifyAudio(output) {
+    const sourceId = await window.api.spotify.getAudioSource();
+    if (this.spotifyAudio !== output) return;
+    if (!sourceId) throw new Error('Spotify tab is unavailable');
+
+    this.initEqualizer();
+    const context = this.eqAudioCtx;
+    await context.resume();
+    if (this.spotifyAudio !== output) return;
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId: sourceId } },
+      video: false
+    });
+    if (this.spotifyAudio !== output) {
+      stream.getTracks().forEach(track => track.stop());
+      return;
+    }
+    output.stream = stream;
+    const track = stream.getAudioTracks()[0];
+    if (!track) throw new Error('Spotify tab did not provide audio');
+    track.addEventListener('ended', () => {
+      if (this.spotifyAudio === output) this.stopSpotifyAudio();
+    });
+
+    output.source = context.createMediaStreamSource(stream);
+    const analyser = context.createAnalyser();
+    output.source.connect(analyser);
+    const samples = new Float32Array(analyser.fftSize);
+    // Check that the tab actually provides a signal before switching its output.
+    for (let attempt = 0; attempt < 25; attempt++) {
+      if (this.spotifyAudio !== output) return;
+      analyser.getFloatTimeDomainData(samples);
+      if (samples.some(sample => Math.abs(sample) > 0.0001)) {
+        output.source.disconnect(analyser);
+        output.gain = context.createGain();
+        output.gain.gain.value = 0;
+        output.source.connect(output.gain).connect(this.eqFilters[0]);
+        output.connected = true;
+        this.syncSpotifyAudio();
+        this.sendWebviewCommand('wv-spotify', 'setVolume', 1);
+        return;
       }
-      this.sendWebviewCommand('wv-yandex', 'pause');
+      await new Promise(resolve => setTimeout(resolve, 80));
+    }
+    throw new Error('Spotify tab did not provide an audible signal');
+  }
+
+  stopSpotifyAudio() {
+    const output = this.spotifyAudio;
+    if (!output) return;
+    this.spotifyAudio = null;
+    output.gain?.disconnect();
+    output.source?.disconnect();
+    output.stream?.getTracks().forEach(track => track.stop());
+    if (output.connected) {
+      // Keep the tab muted until its own volume is safe for direct playback.
+      const reset = Promise.resolve(this.sendWebviewCommand('wv-spotify', 'setVolume', this.audio.volume));
+      this.spotifyVolumeReset = reset;
+      reset.finally(() => {
+        if (this.spotifyVolumeReset !== reset) return;
+        this.spotifyVolumeReset = null;
+        this.syncSpotifyAudio();
+      });
+    }
+    this.syncSpotifyAudio();
+  }
+
+  setSpotifyAdPlaying(isAd) {
+    this.spotifyAdPlaying = isAd;
+    this.syncSpotifyAudio();
+    if (!isAd && this.serviceMetadata.spotify.isPlaying) this.startSpotifyAudio();
+  }
+
+  syncSpotifyAudio() {
+    const output = this.spotifyAudio;
+    const wv = document.getElementById('wv-spotify');
+    if (wv?.src) {
+      const mute = this.spotifyAdPlaying || Boolean(output?.connected || this.spotifyVolumeReset);
+      try { if (wv.isAudioMuted() !== mute) wv.setAudioMuted(mute); } catch {}
+    }
+    if (output?.connected) {
+      const targetVolume = this.spotifyAdPlaying ? 0 : this.audio.volume;
+      output.gain.gain.setTargetAtTime(targetVolume, this.eqAudioCtx.currentTime, 0.01);
     }
   }
 
@@ -253,7 +348,8 @@ class UniversalPlayerManager {
     try {
       if (!wv.src || !wv.getWebContentsId || typeof wv.executeJavaScript !== 'function') return;
       if (!wv.src.startsWith('http')) return;
-      if (wv.isLoading && wv.isLoading()) return;
+      const spotifyVolume = webviewId === 'wv-spotify' && command === 'setVolume';
+      if (wv.isLoading && wv.isLoading() && !spotifyVolume) return;
     } catch (e) {
       return;
     }
@@ -281,7 +377,7 @@ class UniversalPlayerManager {
       } else {
         code = `if (window.musicHubBridge && typeof window.musicHubBridge.${command} === 'function') window.musicHubBridge.${command}();`;
       }
-      wv.executeJavaScript(code).catch(() => {});
+      return wv.executeJavaScript(code).catch(() => {});
     } catch (e) {
       // ignore
     }
@@ -330,7 +426,8 @@ class UniversalPlayerManager {
         this.updateExternalTrackInfoUI(service, this.serviceMetadata[service]);
         // Reading a service queue opens its panel — only do it when the source changed
         if (sourceChanged) this.refreshQueueIfOpen();
-        this.setVolume(this.audio.volume || 0.8);
+        if (service === 'spotify') this.startSpotifyAudio();
+        this.setVolume(this.audio.volume);
         if (this.equalizer) {
           this.sendWebviewCommand(`wv-${service}`, 'setEqualizer', this.equalizer);
         }
@@ -341,11 +438,18 @@ class UniversalPlayerManager {
         }
       }
     } else if (event === 'progress') {
+      if (service === 'spotify') {
+        this.serviceMetadata.spotify.position = data.position;
+        this.serviceMetadata.spotify.duration = data.duration;
+      }
       // Progress events must ONLY update progress UI for the active service and NEVER switch activeSource
       if (this.activeSource === service && data.duration > 0) {
         const progress = Math.min(100, Math.max(0, (data.position / data.duration) * 100));
         this.updateProgressUI(data.position, data.duration, progress);
       }
+    } else if (event === 'modes' && service === 'spotify') {
+      this.serviceMetadata.spotify.playbackModes = data;
+      if (this.activeSource === 'spotify') this.updatePlaybackModesUI();
     } else if (event === 'repeat') {
       if (this.activeSource === service && data.mode) {
         this.repeatMode = data.mode;
@@ -354,11 +458,7 @@ class UniversalPlayerManager {
     } else if (event === 'shuffle') {
       if (this.activeSource === service && typeof data.isShuffle === 'boolean') {
         this.isShuffle = data.isShuffle;
-        const btn = document.getElementById('ctrl-shuffle');
-        if (btn) {
-          btn.classList.toggle('active', this.isShuffle);
-          btn.title = this.isShuffle ? 'Перемешивание: Включено' : 'Перемешивание: Выключено';
-        }
+        this.updateShuffleUI();
       }
     } else if (event === 'downloadTrack' || event === 'download-track') {
       if (data && data.url) {
@@ -561,7 +661,7 @@ class UniversalPlayerManager {
   buildSimpleQueueRow({ cover, title, artist, duration, played, onPlay, onRemove, playTitle }) {
     const itemEl = document.createElement('div');
     itemEl.className = 'queue-item' + (played ? ' queue-item-history' : ' queue-item-clickable');
-    itemEl.title = playTitle || 'Воспроизвести';
+    itemEl.setAttribute('aria-description', playTitle || 'Воспроизвести');
     itemEl.innerHTML = `
       <div class="queue-history-thumb-wrap">
         ${this.queueThumbHtml('queue-thumb', cover, 16)}
@@ -576,7 +676,7 @@ class UniversalPlayerManager {
       <span class="queue-item-time">${duration ? this.formatTime(duration) : ''}</span>
       ${onRemove ? `
       <div class="queue-item-actions">
-        <button class="queue-btn-action delete" title="Убрать из очереди">
+        <button class="queue-btn-action delete" aria-label="Убрать из очереди">
           <svg xmlns="http://www.w3.org/2000/svg" height="14px" viewBox="0 -960 960 960" width="14px" fill="currentColor"><path d="m256-200-56-56 224-224-224-224 56-56 224 224 224-224 56 56-224 224 224 224-56 56-224-224-224 224Z"/></svg>
         </button>
       </div>` : ''}
@@ -615,7 +715,7 @@ class UniversalPlayerManager {
   }
 
   renderQueueUI() {
-    if (this.activeSource === 'soundcloud' || this.activeSource === 'yandex') {
+    if (this.serviceMetadata[this.activeSource]) {
       this.renderServiceQueue(this.activeSource);
     } else {
       this.renderLocalQueue();
@@ -701,25 +801,25 @@ class UniversalPlayerManager {
       const isLastUpcoming = realIndex === this.queue.length - 1;
 
       itemEl.innerHTML = `
-        <div class="queue-drag-handle" title="Перетащите для изменения порядка">
+        <div class="queue-drag-handle" aria-description="Перетащите для изменения порядка">
           <svg xmlns="http://www.w3.org/2000/svg" height="16px" viewBox="0 -960 960 960" width="16px" fill="currentColor">
             <path d="M360-160q-33 0-56.5-23.5T280-240q0-33 23.5-56.5T360-320q33 0 56.5 23.5T440-240q0 33-23.5 56.5T360-160Zm240 0q-33 0-56.5-23.5T520-240q0-33 23.5-56.5T600-320q33 0 56.5 23.5T680-240q0 33-23.5 56.5T600-160ZM360-400q-33 0-56.5-23.5T280-480q0-33 23.5-56.5T360-560q33 0 56.5 23.5T440-480q0 33-23.5 56.5T360-400Zm240 0q-33 0-56.5-23.5T520-480q0-33 23.5-56.5T600-560q33 0 56.5 23.5T680-480q0 33-23.5 56.5T600-400ZM360-640q-33 0-56.5-23.5T280-720q0-33 23.5-56.5T360-800q33 0 56.5 23.5T440-720q0 33-23.5 56.5T360-640Zm240 0q-33 0-56.5-23.5T520-720q0-33 23.5-56.5T600-800q33 0 56.5 23.5T680-720q0 33-23.5 56.5T600-640Z"/>
           </svg>
         </div>
         ${this.queueThumbHtml('queue-thumb', track.coverArt, 16)}
-        <div class="queue-item-info" title="Воспроизвести сейчас">
+        <div class="queue-item-info" aria-description="Воспроизвести сейчас">
           <span class="queue-item-title">${esc(track.title || track.filename)}</span>
           <span class="queue-item-artist">${esc(track.artist || 'Неизвестный исполнитель')}</span>
         </div>
         <span class="queue-item-time">${this.formatTime(track.duration)}</span>
         <div class="queue-item-actions">
-          <button class="queue-btn-action btn-move-up" title="Переместить выше" ${isFirstUpcoming ? 'style="opacity: 0.2; pointer-events: none;"' : ''}>
+          <button class="queue-btn-action btn-move-up" aria-label="Переместить выше" ${isFirstUpcoming ? 'style="opacity: 0.2; pointer-events: none;"' : ''}>
             <svg xmlns="http://www.w3.org/2000/svg" height="14px" viewBox="0 -960 960 960" width="14px" fill="currentColor"><path d="m280-400 200-200 200 200H280Z"/></svg>
           </button>
-          <button class="queue-btn-action btn-move-down" title="Переместить ниже" ${isLastUpcoming ? 'style="opacity: 0.2; pointer-events: none;"' : ''}>
+          <button class="queue-btn-action btn-move-down" aria-label="Переместить ниже" ${isLastUpcoming ? 'style="opacity: 0.2; pointer-events: none;"' : ''}>
             <svg xmlns="http://www.w3.org/2000/svg" height="14px" viewBox="0 -960 960 960" width="14px" fill="currentColor"><path d="M480-360 280-560h400L480-360Z"/></svg>
           </button>
-          <button class="queue-btn-action delete btn-remove-queue" title="Убрать из очереди">
+          <button class="queue-btn-action delete btn-remove-queue" aria-label="Убрать из очереди">
             <svg xmlns="http://www.w3.org/2000/svg" height="14px" viewBox="0 -960 960 960" width="14px" fill="currentColor"><path d="m256-200-56-56 224-224-224-224 56-56 224 224 224-224 56 56-224 224 224 224-56 56-224-224-224 224Z"/></svg>
           </button>
         </div>
@@ -771,7 +871,7 @@ class UniversalPlayerManager {
     const { badge, upNextContainer, upNextSection, emptyState, historySection, historyContainer } = els;
     if (!badge || !upNextContainer) return;
     const token = this.serviceQueueToken = (this.serviceQueueToken || 0) + 1;
-    const sourceLabel = service === 'soundcloud' ? 'SoundCloud' : 'Яндекс Музыка';
+    const sourceLabel = { soundcloud: 'SoundCloud', yandex: 'Яндекс Музыка', spotify: 'Spotify' }[service];
 
     // Streaming queues are managed by the service itself
     if (els.clearQueueBtn) els.clearQueueBtn.style.display = 'none';
@@ -779,7 +879,17 @@ class UniversalPlayerManager {
 
     // Show what we already know right away, the full queue follows
     const meta = this.serviceMetadata[service] || {};
-    if (meta.title) this.renderNowPlayingCard({ title: meta.title, artist: meta.artist || '', cover: meta.cover || null }, sourceLabel);
+    const currentTrack = meta.title ? { title: meta.title, artist: meta.artist || '', cover: meta.cover || null } : null;
+    if (currentTrack || service === 'spotify') this.renderNowPlayingCard(currentTrack, sourceLabel);
+    if (service === 'spotify') {
+      if (els.context) els.context.textContent = sourceLabel;
+      if (historySection) historySection.style.display = 'none';
+      if (upNextSection) upNextSection.style.display = 'flex';
+      upNextContainer.innerHTML = '<div class="queue-loading">Очередь доступна во вкладке Spotify.</div>';
+      badge.textContent = '';
+      badge.title = '';
+      return;
+    }
     if (!this.lastServiceQueue || this.lastServiceQueue.service !== service) {
       if (historySection) historySection.style.display = 'none';
       if (upNextSection) upNextSection.style.display = 'flex';
@@ -1040,10 +1150,8 @@ class UniversalPlayerManager {
       } else {
         this.audio.pause();
       }
-    } else if (this.activeSource === 'soundcloud') {
-      this.sendWebviewCommand('wv-soundcloud', 'toggle');
-    } else if (this.activeSource === 'yandex') {
-      this.sendWebviewCommand('wv-yandex', 'toggle');
+    } else {
+      this.sendWebviewCommand(`wv-${this.activeSource}`, 'toggle');
     }
   }
 
@@ -1059,10 +1167,8 @@ class UniversalPlayerManager {
         return;
       }
       this.playCurrent();
-    } else if (this.activeSource === 'soundcloud') {
-      this.sendWebviewCommand('wv-soundcloud', 'next');
-    } else if (this.activeSource === 'yandex') {
-      this.sendWebviewCommand('wv-yandex', 'next');
+    } else {
+      this.sendWebviewCommand(`wv-${this.activeSource}`, 'next');
     }
   }
 
@@ -1079,10 +1185,8 @@ class UniversalPlayerManager {
         this.currentIndex = this.queue.length - 1;
       }
       this.playCurrent();
-    } else if (this.activeSource === 'soundcloud') {
-      this.sendWebviewCommand('wv-soundcloud', 'prev');
-    } else if (this.activeSource === 'yandex') {
-      this.sendWebviewCommand('wv-yandex', 'prev');
+    } else {
+      this.sendWebviewCommand(`wv-${this.activeSource}`, 'prev');
     }
   }
 
@@ -1091,10 +1195,8 @@ class UniversalPlayerManager {
       if (!isNaN(this.audio.duration) && this.audio.duration > 0) {
         this.audio.currentTime = (percentage / 100) * this.audio.duration;
       }
-    } else if (this.activeSource === 'soundcloud') {
-      this.sendWebviewCommand('wv-soundcloud', 'seek', percentage);
-    } else if (this.activeSource === 'yandex') {
-      this.sendWebviewCommand('wv-yandex', 'seek', percentage);
+    } else {
+      this.sendWebviewCommand(`wv-${this.activeSource}`, 'seek', percentage);
     }
   }
 
@@ -1115,8 +1217,12 @@ class UniversalPlayerManager {
     this.updateVolumeIconUI(vol);
     window.dispatchEvent(new CustomEvent('musichub:volume', { detail: { volume: vol } }));
 
-    this.sendWebviewCommand('wv-yandex', 'setVolume', vol);
     this.sendWebviewCommand('wv-soundcloud', 'setVolume', vol);
+    this.sendWebviewCommand('wv-yandex', 'setVolume', vol);
+    if (this.activeSource === 'spotify') {
+      if (this.spotifyAudio?.connected) this.syncSpotifyAudio();
+      else if (!this.spotifyAudio) this.sendWebviewCommand('wv-spotify', 'setVolume', vol);
+    }
   }
 
   toggleMute() {
@@ -1140,7 +1246,7 @@ class UniversalPlayerManager {
 
     if (vol === 0) {
       // Muted Icon (speaker with slash / cross)
-      iconBtn.title = 'Включить звук';
+      iconBtn.setAttribute('aria-label', 'Включить звук');
       iconBtn.innerHTML = `
         <svg xmlns="http://www.w3.org/2000/svg" height="18px" viewBox="0 -960 960 960" width="18px" fill="currentColor">
           <path d="m664-328-56-56 80-80-80-80 56-56 80 80 80-80 56 56-80 80 80 80-56 56-80-80-80 80ZM120-360v-240h160l200-200v640L280-360H120Zm80-80h114l126 126v-332L314-440H200v80Z"/>
@@ -1148,7 +1254,7 @@ class UniversalPlayerManager {
       `;
     } else if (vol < 0.5) {
       // Low Volume Icon
-      iconBtn.title = 'Отключить звук (Mute)';
+      iconBtn.setAttribute('aria-label', 'Отключить звук (Mute)');
       iconBtn.innerHTML = `
         <svg xmlns="http://www.w3.org/2000/svg" height="18px" viewBox="0 -960 960 960" width="18px" fill="currentColor">
           <path d="M200-360v-240h160l200-200v640L360-360H200Zm440 40v-320q45 22 72.5 64.5T740-480q0 53-27.5 95.5T640-320Z"/>
@@ -1156,7 +1262,7 @@ class UniversalPlayerManager {
       `;
     } else {
       // High Volume Icon
-      iconBtn.title = 'Отключить звук (Mute)';
+      iconBtn.setAttribute('aria-label', 'Отключить звук (Mute)');
       iconBtn.innerHTML = `
         <svg xmlns="http://www.w3.org/2000/svg" height="18px" viewBox="0 -960 960 960" width="18px" fill="currentColor">
           <path d="M560-131v-82q90-26 145-100t55-167q0-93-55-167T560-747v-82q124 28 202 125.5T840-480q0 127-78 224.5T560-131ZM120-360v-240h160l200-200v640L280-360H120Zm440 40v-320q45 22 72.5 64.5T660-480q0 53-27.5 95.5T560-320Z"/>
@@ -1166,12 +1272,12 @@ class UniversalPlayerManager {
   }
 
   toggleShuffle() {
-    this.isShuffle = !this.isShuffle;
-    const btn = document.getElementById('ctrl-shuffle');
-    if (btn) {
-      btn.classList.toggle('active', this.isShuffle);
-      btn.title = this.isShuffle ? 'Перемешивание: Включено' : 'Перемешивание: Выключено';
+    if (this.activeSource === 'spotify') {
+      this.sendWebviewCommand('wv-spotify', 'toggleShuffle');
+      return;
     }
+    this.isShuffle = !this.isShuffle;
+    this.updateShuffleUI();
 
     if (this.activeSource === 'local') this.applyLocalShuffle();
 
@@ -1184,7 +1290,19 @@ class UniversalPlayerManager {
     this.sendWebviewCommand('wv-yandex', 'setShuffle', this.isShuffle);
   }
 
+  updateShuffleUI(isShuffle = this.isShuffle, available = true) {
+    const btn = document.getElementById('ctrl-shuffle');
+    if (!btn) return;
+    btn.disabled = !available;
+    btn.classList.toggle('active', isShuffle);
+    btn.setAttribute('aria-label', isShuffle ? 'Перемешивание: Включено' : 'Перемешивание: Выключено');
+  }
+
   toggleRepeat() {
+    if (this.activeSource === 'spotify') {
+      this.sendWebviewCommand('wv-spotify', 'toggleRepeat');
+      return;
+    }
     if (this.repeatMode === 'none') {
       this.repeatMode = 'all';
     } else if (this.repeatMode === 'all') {
@@ -1196,19 +1314,31 @@ class UniversalPlayerManager {
     this.syncRepeatState();
   }
 
-  updateRepeatUI() {
+  updateRepeatUI(mode = this.repeatMode, available = true) {
     const btn = document.getElementById('ctrl-repeat');
     if (!btn) return;
 
-    btn.classList.toggle('active', this.repeatMode !== 'none');
-    btn.classList.toggle('repeat-one', this.repeatMode === 'one');
+    btn.disabled = !available;
+    btn.classList.toggle('active', mode !== 'none');
+    btn.classList.toggle('repeat-one', mode === 'one');
 
-    if (this.repeatMode === 'one') {
-      btn.title = 'Повтор: Один трек';
-    } else if (this.repeatMode === 'all') {
-      btn.title = 'Повтор: Все треки';
+    if (mode === 'one') {
+      btn.setAttribute('aria-label', 'Повтор: Один трек');
+    } else if (mode === 'all') {
+      btn.setAttribute('aria-label', 'Повтор: Все треки');
     } else {
-      btn.title = 'Повтор: Выключен';
+      btn.setAttribute('aria-label', 'Повтор: Выключен');
+    }
+  }
+
+  updatePlaybackModesUI() {
+    if (this.activeSource === 'spotify') {
+      const modes = this.serviceMetadata.spotify.playbackModes || {};
+      this.updateShuffleUI(Boolean(modes.shuffle), Boolean(modes.canShuffle));
+      this.updateRepeatUI(modes.repeat || 'none', Boolean(modes.canRepeat));
+    } else {
+      this.updateShuffleUI();
+      this.updateRepeatUI();
     }
   }
 
@@ -1248,12 +1378,12 @@ class UniversalPlayerManager {
     if (likeBtn) {
       likeBtn.style.display = 'flex';
       likeBtn.classList.toggle('liked', !!track.isLiked);
-      likeBtn.title = track.isLiked ? 'Убрать из избранного' : 'В избранное';
+      likeBtn.setAttribute('aria-label', track.isLiked ? 'Убрать из избранного' : 'В избранное');
       likeBtn.onclick = () => {
         window.api.library.toggleLike(track.id).then(isLiked => {
           track.isLiked = isLiked;
           likeBtn.classList.toggle('liked', isLiked);
-          likeBtn.title = isLiked ? 'Убрать из избранного' : 'В избранное';
+          likeBtn.setAttribute('aria-label', isLiked ? 'Убрать из избранного' : 'В избранное');
           if (window.libraryUI) window.libraryUI.refreshLikes();
         });
       };
@@ -1278,7 +1408,8 @@ class UniversalPlayerManager {
 
     const serviceNames = {
       yandex: 'Яндекс Музыка',
-      soundcloud: 'SoundCloud'
+      soundcloud: 'SoundCloud',
+      spotify: 'Spotify'
     };
 
     if (titleEl) {
@@ -1319,7 +1450,7 @@ class UniversalPlayerManager {
     }
     likeBtn.style.display = 'flex';
     likeBtn.classList.toggle('liked', !!liked);
-    likeBtn.title = liked ? 'Убрать из «Мне нравится»' : 'Добавить в «Мне нравится»';
+    likeBtn.setAttribute('aria-label', liked ? 'Убрать из «Мне нравится»' : 'Добавить в «Мне нравится»');
     likeBtn.onclick = async () => {
       if (likeBtn.dataset.busy) return;
       likeBtn.dataset.busy = '1';
@@ -1340,6 +1471,7 @@ class UniversalPlayerManager {
   updateSourceBadge(service) {
     // Artist name links to the artist page only for streaming services
     document.getElementById('player-track-artist')?.classList.toggle('clickable', service !== 'local');
+    this.updatePlaybackModesUI();
 
     const badgeEl = document.getElementById('player-source-badge');
     if (!badgeEl) return;
@@ -1353,12 +1485,16 @@ class UniversalPlayerManager {
     } else if (service === 'yandex') {
       badgeEl.textContent = 'Яндекс Музыка';
       badgeEl.className = 'player-source-tag source-yandex';
+    } else if (service === 'spotify') {
+      badgeEl.textContent = 'Spotify';
+      badgeEl.className = 'player-source-tag source-spotify';
     }
   }
 
   updatePlayStateUI(isPlaying) {
     const playBtn = document.getElementById('ctrl-play');
     if (playBtn) {
+      playBtn.setAttribute('aria-label', isPlaying ? 'Пауза' : 'Воспроизведение');
       playBtn.classList.toggle('playing', isPlaying);
       if (isPlaying) {
         playBtn.innerHTML = `
@@ -1518,7 +1654,7 @@ class UniversalPlayerManager {
     const setDownloading = (isDownloading) => {
       if (downloadBtn) {
         downloadBtn.classList.toggle('downloading', isDownloading);
-        downloadBtn.title = isDownloading ? 'Скачивание трека...' : 'Скачать трек в медиатеку';
+        downloadBtn.setAttribute('aria-label', isDownloading ? 'Скачивание трека...' : 'Скачать трек в медиатеку');
       }
       if (topbarBtn) {
         topbarBtn.classList.toggle('downloading', isDownloading);

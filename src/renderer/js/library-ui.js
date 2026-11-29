@@ -821,7 +821,7 @@ class LibraryUI {
       <td>${sourceBadge}</td>
       <td>${durationStr}</td>
       <td class="track-actions-col">
-        <button class="like-btn ${track.isLiked ? 'liked' : ''}" title="Мне нравится">
+        <button class="like-btn ${track.isLiked ? 'liked' : ''}" aria-label="Мне нравится">
           <svg xmlns="http://www.w3.org/2000/svg" height="18px" viewBox="0 -960 960 960" width="18px" fill="currentColor">
             <path d="m480-120-58-52q-101-91-167-157T150-447.5Q111-500 95.5-544.5T80-634q0-94 63-157t157-63q52 0 99 22t81 62q34-40 81-62t99-22q94 0 157 63t63 157q0 45-15.5 89.5T810-447.5q-39 52.5-105 118.5T538-172l-58 52Z"/>
           </svg>
@@ -928,7 +928,7 @@ class LibraryUI {
       card.innerHTML = `
         <div class="card-art-wrap">
           ${artHtml}
-          <div class="card-play-overlay" title="Слушать альбом">
+          <div class="card-play-overlay" aria-label="Слушать альбом">
             <svg xmlns="http://www.w3.org/2000/svg" height="22px" viewBox="0 -960 960 960" width="22px" fill="currentColor">
               <path d="M320-200v-560l440 280-440 280Z"/>
             </svg>
@@ -1066,7 +1066,7 @@ class LibraryUI {
       card.innerHTML = `
         <div class="card-art-wrap">
           ${artHtml}
-          <div class="card-play-overlay" title="Слушать плейлист">
+          <div class="card-play-overlay" aria-label="Слушать плейлист">
             <svg xmlns="http://www.w3.org/2000/svg" height="22px" viewBox="0 -960 960 960" width="22px" fill="currentColor">
               <path d="M320-200v-560l440 280-440 280Z"/>
             </svg>
@@ -1297,7 +1297,7 @@ class LibraryUI {
             <span class="pe-artist">${esc(t.artist || 'Неизвестный артист')}${t.album ? ' · ' + esc(t.album) : ''}</span>
           </div>
           <span class="pe-duration">${this.formatTime(t.duration)}</span>
-          <span class="pe-check" title="${on ? 'Убрать из плейлиста' : 'Добавить в плейлист'}">
+          <span class="pe-check" aria-label="${on ? 'Убрать из плейлиста' : 'Добавить в плейлист'}">
             <svg class="pe-icon-add" xmlns="http://www.w3.org/2000/svg" height="18px" viewBox="0 -960 960 960" width="18px" fill="currentColor"><path d="M440-440H200v-80h240v-240h80v240h240v80H520v240h-80v-240Z"/></svg>
             <svg class="pe-icon-on" xmlns="http://www.w3.org/2000/svg" height="18px" viewBox="0 -960 960 960" width="18px" fill="currentColor"><path d="M382-240 154-468l57-57 171 171 367-367 57 57-424 424Z"/></svg>
           </span>

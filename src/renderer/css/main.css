@@ -37,6 +37,7 @@
   --accent-gradient: linear-gradient(135deg, var(--accent-primary) 0%, #a855f7 100%);
   
   --brand-soundcloud: #ff5500;
+  --brand-spotify: #1ed760;
   --brand-yandex: #fc3f1d;
   --brand-yandex-accent: #ffcc00;
 
@@ -346,6 +347,20 @@ webview {
 #wv-yandex {
   height: calc(100% + 24px) !important;
   margin-bottom: -24px !important;
+}
+
+.player-source-tag.source-spotify,
+.np-source-tag.source-spotify,
+.queue-np-source.source-spotify {
+  color: var(--brand-spotify);
+  background: rgba(30, 215, 96, 0.12);
+}
+
+.ctrl-btn:disabled,
+#np-shuffle:disabled,
+#np-repeat:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 
 .service-error-overlay {

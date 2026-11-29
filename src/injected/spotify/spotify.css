@@ -1,0 +1,64 @@
+/* Let the Sharmanka wallpaper show through Spotify's layout. */
+html,
+body,
+#main,
+.Root,
+.Root__top-container,
+.Root__globalNav,
+.Root__left-sidebar,
+.Root__main-view,
+.Root__right-sidebar,
+.Root__now-playing-bar,
+[data-testid="root"] > :has(> #main-view),
+[data-testid="root"] > :has(> #main-view) > :has(> [data-testid="now-playing-bar"]),
+#global-nav-bar,
+#main-view,
+#main-view main > div:first-child > div:empty,
+.main-view-container,
+.main-view-container__scroll-node,
+.main-view-container__scroll-node-child,
+.main-view-container__mh-footer-container,
+[data-testid="footer-div"],
+#Desktop_LeftSidebar_Id,
+#Desktop_LeftSidebar_Id > nav,
+#Desktop_LeftSidebar_Id > nav > div,
+#Desktop_PanelContainer_Id,
+#Desktop_PanelContainer_Id > div,
+[data-testid="left-sidebar"],
+[data-testid="right-sidebar"],
+[data-testid="now-playing-bar"],
+.YourLibraryX,
+.main-yourLibraryX-entryPoints,
+.main-home-homeHeader,
+.main-entityHeader-backgroundColor,
+.main-entityHeader-overlay,
+.main-actionBarBackground-background,
+.main-topBar-background {
+  background: transparent !important;
+}
+
+/* The right-hand player has its own surfaces inside the layout container. */
+#Desktop_PanelContainer_Id::before,
+div:has(#Desktop_PanelContainer_Id):not(:has(#main-view, #Desktop_LeftSidebar_Id)),
+:is(#Desktop_PanelContainer_Id, .Root__right-sidebar, [data-testid="right-sidebar"])
+  :is([data-npv-root], [data-testid="NPV_Panel_OpenDiv"], [data-testid="now-playing-view"], .NowPlayingView, .NowPlayingViewV2),
+:is(#Desktop_PanelContainer_Id, .Root__right-sidebar, [data-testid="right-sidebar"])
+  :is([data-overlayscrollbars-viewport], .os-viewport, .os-content),
+:is(#Desktop_PanelContainer_Id, .Root__right-sidebar, [data-testid="right-sidebar"])
+  :is(div, section):has(> [data-overlayscrollbars-viewport], > .os-viewport, > .os-content, [data-testid="cover-art-image"], [data-testid="now-playing-cover-art"]),
+:is(#Desktop_PanelContainer_Id, .Root__right-sidebar, [data-testid="right-sidebar"])
+  :is([data-npv-root], [data-testid="NPV_Panel_OpenDiv"], [data-testid="now-playing-view"], .NowPlayingView, .NowPlayingViewV2) > header {
+  background: transparent !important;
+}
+
+[data-sharmanka-spotify-promo],
+[data-sharmanka-spotify-tips] {
+  display: none !important;
+}
+
+/* Reserve the right edge for Sharmanka's floating reload button. */
+#global-nav-bar,
+[data-testid="global-nav-bar"] {
+  box-sizing: border-box;
+  padding-right: 64px !important;
+}

@@ -1,7 +1,7 @@
 /* ==========================================================================
    Beat-reactive animated background.
-   Levels come from the active source: the local player's EQ chain (AnalyserNode)
-   or, for SoundCloud / Yandex Music, 16 bands sent by their page bridges.
+   Levels come from the shared EQ chain for files and Spotify, or from the
+   SoundCloud and Yandex Music page bridges.
    Drawn on a canvas behind the whole UI (under the dim overlay).
    ========================================================================== */
 
@@ -114,8 +114,9 @@ class BackgroundVisualizer {
     const raw = new Float32Array(this.BANDS);
     if (!player) return raw;
 
-    if (player.activeSource === 'local') {
+    if (player.activeSource === 'local' || player.activeSource === 'spotify') {
       if (!player.isPlaying) return raw;
+      if (player.activeSource === 'spotify' && (!player.spotifyAudio?.connected || player.spotifyAdPlaying)) return raw;
       const ctx = player.eqAudioCtx;
       const last = player.eqFilters && player.eqFilters[player.eqFilters.length - 1];
       if (!ctx || !last) return raw;
