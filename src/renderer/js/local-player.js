@@ -5,6 +5,7 @@
 class UniversalPlayerManager {
   constructor() {
     this.audio = new Audio();
+    this.audio.volume = window.api.initialAudio.volume;
     this.queue = [];
     this.currentIndex = -1;
     this.isPlaying = false;
@@ -17,7 +18,6 @@ class UniversalPlayerManager {
     this.previousVolume = 0.8;
     this.spotifyAudio = null;
     this.spotifyAdPlaying = false;
-    this.spotifyVolumeReset = null;
     this.serviceMetadata = {
       soundcloud: { title: '', artist: '', cover: null, duration: 0, position: 0, isPlaying: false },
       yandex: { title: '', artist: '', cover: null, duration: 0, position: 0, isPlaying: false },
@@ -35,7 +35,7 @@ class UniversalPlayerManager {
       if (cached) initialEq = { ...initialEq, ...JSON.parse(cached) };
     } catch (e) {}
 
-    this.equalizer = initialEq;
+    this.equalizer = { ...initialEq, ...window.api.initialAudio.equalizer };
 
     // "Previously played" belongs to the current queue: ids of its tracks that were played and left
     this.resetQueueSession();
@@ -173,6 +173,7 @@ class UniversalPlayerManager {
       });
     }
 
+    window.api.services.updateAudio(this.audio.volume, this.equalizer);
     // Broadcast to all webviews
     this.sendWebviewCommand('wv-soundcloud', 'setEqualizer', this.equalizer);
     this.sendWebviewCommand('wv-yandex', 'setEqualizer', this.equalizer);
@@ -211,12 +212,7 @@ class UniversalPlayerManager {
 
     this.audio.addEventListener('ended', () => {
       if (this.activeSource === 'local') {
-        if (this.repeatMode === 'one') {
-          this.audio.currentTime = 0;
-          this.audio.play();
-        } else {
-          this.next();
-        }
+        this.advanceLocal(0);
       }
     });
 
@@ -243,15 +239,20 @@ class UniversalPlayerManager {
     }
   }
 
-  startSpotifyAudio() {
-    if (this.activeSource !== 'spotify' || this.spotifyAudio || this.spotifyAdPlaying) return;
+  startSpotifyAudio(prepare = false) {
+    if (!prepare && (this.activeSource !== 'spotify' || this.spotifyAdPlaying)) return;
+    if (this.spotifyAudio) {
+      if (prepare && this.spotifyAudio.connected) this.sendWebviewCommand('wv-spotify', 'setAudioReady', true);
+      return;
+    }
     const output = { stream: null, source: null, gain: null, connected: false };
     this.spotifyAudio = output;
     this.connectSpotifyAudio(output).catch(error => {
       if (this.spotifyAudio !== output) return;
       console.warn('Spotify audio processing unavailable:', error);
       this.stopSpotifyAudio();
-      this.sendWebviewCommand('wv-spotify', 'setVolume', this.audio.volume);
+      this.sendWebviewCommand('wv-spotify', 'pause');
+      window.appController?.showToast('Не удалось подключить звук Spotify. Попробуйте запустить трек ещё раз.', 'error');
     });
   }
 
@@ -276,50 +277,30 @@ class UniversalPlayerManager {
     const track = stream.getAudioTracks()[0];
     if (!track) throw new Error('Spotify tab did not provide audio');
     track.addEventListener('ended', () => {
-      if (this.spotifyAudio === output) this.stopSpotifyAudio();
+      if (this.spotifyAudio !== output) return;
+      this.stopSpotifyAudio();
+      if (this.serviceMetadata.spotify.isPlaying) this.startSpotifyAudio();
     });
 
     output.source = context.createMediaStreamSource(stream);
-    const analyser = context.createAnalyser();
-    output.source.connect(analyser);
-    const samples = new Float32Array(analyser.fftSize);
-    // Check that the tab actually provides a signal before switching its output.
-    for (let attempt = 0; attempt < 25; attempt++) {
-      if (this.spotifyAudio !== output) return;
-      analyser.getFloatTimeDomainData(samples);
-      if (samples.some(sample => Math.abs(sample) > 0.0001)) {
-        output.source.disconnect(analyser);
-        output.gain = context.createGain();
-        output.gain.gain.value = 0;
-        output.source.connect(output.gain).connect(this.eqFilters[0]);
-        output.connected = true;
-        this.syncSpotifyAudio();
-        this.sendWebviewCommand('wv-spotify', 'setVolume', 1);
-        return;
-      }
-      await new Promise(resolve => setTimeout(resolve, 80));
-    }
-    throw new Error('Spotify tab did not provide an audible signal');
+    // Direct tab output stays muted from creation. Connect the capture even
+    // during a silent intro, with the requested gain set before the first sample.
+    output.gain = context.createGain();
+    output.gain.gain.value = this.spotifyAdPlaying ? 0 : this.audio.volume;
+    output.source.connect(output.gain).connect(this.eqFilters[0]);
+    output.connected = true;
+    this.sendWebviewCommand('wv-spotify', 'setVolume', 1);
+    this.sendWebviewCommand('wv-spotify', 'setAudioReady', true);
   }
 
   stopSpotifyAudio() {
     const output = this.spotifyAudio;
     if (!output) return;
     this.spotifyAudio = null;
+    this.sendWebviewCommand('wv-spotify', 'setAudioReady', false);
     output.gain?.disconnect();
     output.source?.disconnect();
     output.stream?.getTracks().forEach(track => track.stop());
-    if (output.connected) {
-      // Keep the tab muted until its own volume is safe for direct playback.
-      const reset = Promise.resolve(this.sendWebviewCommand('wv-spotify', 'setVolume', this.audio.volume));
-      this.spotifyVolumeReset = reset;
-      reset.finally(() => {
-        if (this.spotifyVolumeReset !== reset) return;
-        this.spotifyVolumeReset = null;
-        this.syncSpotifyAudio();
-      });
-    }
-    this.syncSpotifyAudio();
   }
 
   setSpotifyAdPlaying(isAd) {
@@ -330,11 +311,6 @@ class UniversalPlayerManager {
 
   syncSpotifyAudio() {
     const output = this.spotifyAudio;
-    const wv = document.getElementById('wv-spotify');
-    if (wv?.src) {
-      const mute = this.spotifyAdPlaying || Boolean(output?.connected || this.spotifyVolumeReset);
-      try { if (wv.isAudioMuted() !== mute) wv.setAudioMuted(mute); } catch {}
-    }
     if (output?.connected) {
       const targetVolume = this.spotifyAdPlaying ? 0 : this.audio.volume;
       output.gain.gain.setTargetAtTime(targetVolume, this.eqAudioCtx.currentTime, 0.01);
@@ -348,8 +324,8 @@ class UniversalPlayerManager {
     try {
       if (!wv.src || !wv.getWebContentsId || typeof wv.executeJavaScript !== 'function') return;
       if (!wv.src.startsWith('http')) return;
-      const spotifyVolume = webviewId === 'wv-spotify' && command === 'setVolume';
-      if (wv.isLoading && wv.isLoading() && !spotifyVolume) return;
+      const audioCommand = ['setVolume', 'setEqualizer', 'setAudioReady', 'pause'].includes(command);
+      if (!audioCommand && wv.isLoading?.()) return;
     } catch (e) {
       return;
     }
@@ -509,25 +485,17 @@ class UniversalPlayerManager {
   removeFromQueue(index) {
     if (index < 0 || index >= this.queue.length) return;
 
-    if (index === this.currentIndex) {
-      if (this.queue.length <= 1) {
-        this.queue = [];
-        this.currentIndex = -1;
+    const playing = index === this.currentIndex;
+    this.currentIndex = playerCore.after_remove(this.queue.length, this.currentIndex, index, this.repeatIndex());
+    this.queue.splice(index, 1);
+    if (playing && this.activeSource === 'local') {
+      if (this.currentIndex >= 0) this.playCurrent();
+      else {
         this.audio.pause();
-        this.audio.src = '';
+        this.audio.removeAttribute('src');
         this.isPlaying = false;
         this.updatePlayStateUI(false);
-      } else {
-        this.next();
-        const removeIdx = index < this.currentIndex ? index : index;
-        this.queue.splice(removeIdx, 1);
-        if (this.currentIndex > 0) this.currentIndex--;
       }
-    } else if (index < this.currentIndex) {
-      this.queue.splice(index, 1);
-      this.currentIndex--;
-    } else {
-      this.queue.splice(index, 1);
     }
 
     this.renderQueueUI();
@@ -542,14 +510,7 @@ class UniversalPlayerManager {
     const [movedItem] = this.queue.splice(fromIndex, 1);
     this.queue.splice(toIndex, 0, movedItem);
 
-    if (this.currentIndex === fromIndex) {
-      this.currentIndex = toIndex;
-    } else if (fromIndex < this.currentIndex && toIndex >= this.currentIndex) {
-      this.currentIndex--;
-    } else if (fromIndex > this.currentIndex && toIndex <= this.currentIndex) {
-      this.currentIndex++;
-    }
-
+    this.currentIndex = playerCore.after_move(this.currentIndex, fromIndex, toIndex);
     this.renderQueueUI();
   }
 
@@ -1064,12 +1025,10 @@ class UniversalPlayerManager {
   }
 
   static shuffleArray(list) {
-    const a = list.slice();
-    for (let i = a.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [a[i], a[j]] = [a[j], a[i]];
-    }
-    return a;
+    const seed = crypto.getRandomValues(new Uint32Array(1))[0];
+    const ptr = playerCore.shuffle(list.length, seed);
+    const order = new Uint32Array(playerCore.memory.buffer, ptr, list.length);
+    return Array.from(order, i => list[i]);
   }
 
   // Shuffle reorders the upcoming part of the queue, so the drawer shows the real play order.
@@ -1155,39 +1114,31 @@ class UniversalPlayerManager {
     }
   }
 
-  next() {
-    if (this.activeSource === 'local') {
-      if (this.queue.length === 0) return;
-      // Shuffle already reordered the queue, so "next" is always the next item in it
-      if (this.currentIndex + 1 < this.queue.length) {
-        this.currentIndex++;
-      } else if (this.repeatMode === 'all') {
-        this.currentIndex = 0;
-      } else {
-        return;
-      }
-      this.playCurrent();
-    } else {
-      this.sendWebviewCommand(`wv-${this.activeSource}`, 'next');
+  repeatIndex() {
+    return ['none', 'all', 'one'].indexOf(this.repeatMode);
+  }
+
+  advanceLocal(direction) {
+    const next = playerCore.advance(this.queue.length, this.currentIndex, direction, this.repeatIndex(), this.audio.currentTime);
+    if (next === -2) {
+      this.audio.currentTime = 0;
+      if (!direction) this.audio.play().catch(() => this.updatePlayStateUI(false));
+    } else if (next >= 0) {
+      this.playIndex(next);
+    } else if (!direction) {
+      this.isPlaying = false;
+      this.updatePlayStateUI(false);
     }
   }
 
+  next() {
+    if (this.activeSource === 'local') this.advanceLocal(1);
+    else this.sendWebviewCommand('wv-' + this.activeSource, 'next');
+  }
+
   previous() {
-    if (this.activeSource === 'local') {
-      if (this.queue.length === 0) return;
-      if (this.audio.currentTime > 3) {
-        this.audio.currentTime = 0;
-        return;
-      }
-      if (this.currentIndex > 0) {
-        this.currentIndex--;
-      } else if (this.repeatMode === 'all') {
-        this.currentIndex = this.queue.length - 1;
-      }
-      this.playCurrent();
-    } else {
-      this.sendWebviewCommand(`wv-${this.activeSource}`, 'prev');
-    }
+    if (this.activeSource === 'local') this.advanceLocal(-1);
+    else this.sendWebviewCommand('wv-' + this.activeSource, 'prev');
   }
 
   seek(percentage) {
@@ -1206,6 +1157,7 @@ class UniversalPlayerManager {
       this.previousVolume = vol;
     }
     this.audio.volume = vol;
+    window.api.services.updateAudio(vol, this.equalizer);
 
     const volSlider = document.getElementById('vol-slider');
     if (volSlider) {
@@ -1219,10 +1171,7 @@ class UniversalPlayerManager {
 
     this.sendWebviewCommand('wv-soundcloud', 'setVolume', vol);
     this.sendWebviewCommand('wv-yandex', 'setVolume', vol);
-    if (this.activeSource === 'spotify') {
-      if (this.spotifyAudio?.connected) this.syncSpotifyAudio();
-      else if (!this.spotifyAudio) this.sendWebviewCommand('wv-spotify', 'setVolume', vol);
-    }
+    if (this.spotifyAudio?.connected) this.syncSpotifyAudio();
   }
 
   toggleMute() {
@@ -1303,13 +1252,7 @@ class UniversalPlayerManager {
       this.sendWebviewCommand('wv-spotify', 'toggleRepeat');
       return;
     }
-    if (this.repeatMode === 'none') {
-      this.repeatMode = 'all';
-    } else if (this.repeatMode === 'all') {
-      this.repeatMode = 'one';
-    } else {
-      this.repeatMode = 'none';
-    }
+    this.repeatMode = ['none', 'all', 'one'][playerCore.next_repeat(this.repeatIndex())];
     this.updateRepeatUI();
     this.syncRepeatState();
   }

@@ -25,8 +25,6 @@ class BackgroundVisualizer {
     this.high = 0;
     this.energy = 0;
     this.beat = 0;
-    this.bassAvg = 0;
-    this.lastBeatAt = 0;
     this.serviceLevels = null;                   // { service, bands, at }
     this.localAnalyser = null;
     this.localAnalyserCtx = null;
@@ -109,75 +107,40 @@ class BackgroundVisualizer {
   }
 
   // ---- levels ---------------------------------------------------------------
-  readRawBands() {
-    const player = window.localPlayer;
-    const raw = new Float32Array(this.BANDS);
-    if (!player) return raw;
-
-    if (player.activeSource === 'local' || player.activeSource === 'spotify') {
-      if (!player.isPlaying) return raw;
-      if (player.activeSource === 'spotify' && (!player.spotifyAudio?.connected || player.spotifyAdPlaying)) return raw;
-      const ctx = player.eqAudioCtx;
-      const last = player.eqFilters && player.eqFilters[player.eqFilters.length - 1];
-      if (!ctx || !last) return raw;
-      if (this.localAnalyserCtx !== ctx) {
-        try {
-          this.localAnalyser = ctx.createAnalyser();
-          this.localAnalyser.fftSize = 1024;
-          this.localAnalyser.smoothingTimeConstant = 0.55;
-          last.connect(this.localAnalyser);
-          this.localAnalyserCtx = ctx;
-        } catch (e) {
-          return raw;
-        }
-      }
-      const data = new Uint8Array(this.localAnalyser.frequencyBinCount);
-      this.localAnalyser.getByteFrequencyData(data);
-      const nyquist = ctx.sampleRate / 2;
-      for (let b = 0; b < this.BANDS; b++) {
-        const f0 = 30 * Math.pow(16000 / 30, b / this.BANDS);
-        const f1 = 30 * Math.pow(16000 / 30, (b + 1) / this.BANDS);
-        const i0 = Math.floor((f0 / nyquist) * data.length);
-        const i1 = Math.max(i0 + 1, Math.ceil((f1 / nyquist) * data.length));
-        let peak = 0;
-        for (let i = i0; i < i1 && i < data.length; i++) peak = Math.max(peak, data[i]);
-        raw[b] = peak / 255;
-      }
-      return raw;
-    }
-
-    const s = this.serviceLevels;
-    if (s && s.service === player.activeSource && performance.now() - s.at < 400) {
-      for (let b = 0; b < this.BANDS; b++) raw[b] = (s.bands[b] || 0) / 255;
-    }
-    return raw;
-  }
-
   updateLevels(now) {
-    const raw = this.readRawBands();
-    for (let b = 0; b < this.BANDS; b++) {
-      const target = Math.min(1, raw[b] * this.sensitivity);
-      const k = target > this.bands[b] ? 0.55 : 0.12;   // fast attack, slow release
-      this.bands[b] += (target - this.bands[b]) * k;
+    // A large shuffle can grow WebAssembly memory and invalidate both views.
+    if (this.fft?.buffer !== playerCore.memory.buffer) {
+      this.fft = new Uint8Array(playerCore.memory.buffer, playerCore.spectrum_input(), 512);
+      this.levels = new Float32Array(playerCore.memory.buffer, playerCore.spectrum_output(), 21);
+      this.bands = this.levels.subarray(0, 16);
     }
-    const avg = (from, to) => {
-      let s = 0;
-      for (let i = from; i <= to; i++) s += this.bands[i];
-      return s / (to - from + 1);
-    };
-    this.bass = avg(0, 2);
-    this.mid = avg(4, 9);
-    this.high = avg(10, 15);
-    this.energy = avg(0, 15);
-
-    // Beat: bass clearly above its running average
-    if (this.bass > this.bassAvg * 1.25 + 0.06 && this.bass > 0.3 && now - this.lastBeatAt > 240) {
-      this.beat = 1;
-      this.lastBeatAt = now;
-      this.onBeat();
+    const p = window.localPlayer;
+    const localGraph = p?.activeSource === 'local' ||
+      (p?.activeSource === 'spotify' && p.spotifyAudio?.connected && !p.spotifyAdPlaying);
+    const ctx = p?.eqAudioCtx;
+    const last = p?.eqFilters?.at(-1);
+    this.fft.fill(0, 0, 16);
+    let rate = 0;
+    if (p?.isPlaying && localGraph && ctx && last) {
+      if (this.localAnalyserCtx !== ctx) {
+        this.localAnalyser = ctx.createAnalyser();
+        this.localAnalyser.fftSize = 1024;
+        this.localAnalyser.smoothingTimeConstant = 0.55;
+        last.connect(this.localAnalyser);
+        this.localAnalyserCtx = ctx;
+      }
+      this.localAnalyser.getByteFrequencyData(this.fft);
+      rate = ctx.sampleRate;
+    } else if (this.serviceLevels && this.serviceLevels.service === p?.activeSource && now - this.serviceLevels.at < 400) {
+      this.fft.set(this.serviceLevels.bands.slice(0, 16));
     }
-    this.beat *= 0.9;
-    this.bassAvg = this.bassAvg * 0.94 + this.bass * 0.06;
+    const beat = playerCore.analyze(rate, this.sensitivity, now);
+    this.bass = this.levels[16];
+    this.mid = this.levels[17];
+    this.high = this.levels[18];
+    this.energy = this.levels[19];
+    this.beat = this.levels[20];
+    if (beat) this.onBeat();
   }
 
   onBeat() {

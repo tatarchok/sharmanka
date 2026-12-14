@@ -82,7 +82,9 @@ function installPlaybackBridge(playbackEvent) {
   const mediaSession = navigator.mediaSession;
   const handlers = new Map();
   let activeMedia;
-  let volume;
+  let volume = 1; // Only the captured, equalized signal reaches the speakers.
+  let audioReady = false;
+  let preparing;
   let previousTrack;
   let previousState;
   let previousProgress;
@@ -198,12 +200,39 @@ function installPlaybackBridge(playbackEvent) {
   }
 
   const adMarker = '[data-testadtype="ad-type-ad"], [data-context-item-type="ad"], [data-testid="ad-controls"], [data-testid="context-item-info-ad-subtitle"]';
+  const panelSelector = '#Desktop_PanelContainer_Id, .Root__right-sidebar, [data-testid="right-sidebar"], [data-npv-root], [data-testid="now-playing-view"], [data-testid="NPV_Panel_OpenDiv"]';
+  const breakHeading = /воспроизведение продолжится|music will resume|your music will resume|playback will resume/iu;
+  const breakCountdown = /до окончания перерыва|time left in (?:the )?break|ad break ends in/iu;
+  const adNumber = /(?:объявление|реклама|advertisement|\bad)\s*[•·:–-]?\s*\d+\s*(?:из|of|\/)\s*\d+/iu;
+  const desktopPromo = /скачай(?:те)? spotify для windows|download spotify for windows/iu;
+  let observedPanel;
+  let releaseTimer;
+
+  function setAd(next) {
+    if (next === adPlaying) return;
+    adPlaying = next;
+    report('ad', { isAd: next });
+  }
 
   function reportAd() {
-    const isAd = Boolean(observedPlayer?.matches(adMarker) || observedPlayer?.querySelector(adMarker));
-    if (isAd !== adPlaying) {
-      adPlaying = isAd;
-      report('ad', { isAd });
+    const panel = observedPanel;
+    const text = panel?.textContent?.replace(/\s+/g, ' ') || '';
+    const panelBreak = Boolean(panel?.querySelector(adMarker)) ||
+      (adNumber.test(text) && (breakHeading.test(text) || breakCountdown.test(text))) ||
+      (breakHeading.test(text) && breakCountdown.test(text));
+    const promo = desktopPromo.test(text) && /скачай(?:те)? бесплатное приложение|download (?:the )?free app/iu.test(text);
+    panel?.toggleAttribute('data-sharmanka-spotify-interruption', panelBreak || promo);
+    const isAd = panelBreak || observedPlayer?.matches(adMarker) || observedPlayer?.querySelector(adMarker);
+    if (isAd) {
+      clearTimeout(releaseTimer);
+      releaseTimer = null;
+      setAd(true);
+    } else if (adPlaying && !releaseTimer) {
+      // Spotify briefly removes both markers between spots in a single break.
+      releaseTimer = setTimeout(() => {
+        releaseTimer = null;
+        setAd(false);
+      }, 300);
     }
   }
 
@@ -303,18 +332,31 @@ function installPlaybackBridge(playbackEvent) {
     const widget = getNowPlayingWidget();
     // Restrict detection to the player so sponsored catalog items do not mute music.
     const player = byTestId('now-playing-bar') || widget;
-    if (player !== observedPlayer) {
+    const panel = document.querySelector(panelSelector) ||
+      Array.from(document.querySelectorAll('aside, [role="complementary"]')).find(el =>
+        breakHeading.test(el.textContent) || desktopPromo.test(el.textContent));
+    if (player !== observedPlayer || panel !== observedPanel) {
       adObserver.disconnect();
+      observedPanel?.removeAttribute('data-sharmanka-spotify-interruption');
+      observedPanel = panel;
       observedPlayer = player;
-      if (player) {
-        adObserver.observe(player, {
+      for (const root of [player, panel]) {
+        if (!root) continue;
+        adObserver.observe(root, {
           childList: true,
           subtree: true,
+          characterData: root === panel,
           attributes: true,
           attributeFilter: ['data-testadtype', 'data-context-item-type', 'data-testid']
         });
       }
       reportAd();
+    }
+    // Let Spotify finish the break. Never send a skip or seek, and keep the
+    // last real track in the host instead of replacing it with an advertiser.
+    if (adPlaying) {
+      reportModes();
+      return;
     }
     const metadata = mediaSession?.metadata;
     const trackLink = getTrackLink(widget);
@@ -358,13 +400,37 @@ function installPlaybackBridge(playbackEvent) {
   function rememberMedia(media) {
     if (media === activeMedia) return;
     activeMedia = media;
-    if (volume !== undefined) media.volume = volume;
+    media.volume = volume;
+    media.addEventListener('play', reportPlayback);
   }
 
   // Spotify can play through a media element that is never inserted into the document.
   const play = HTMLMediaElement.prototype.play;
-  HTMLMediaElement.prototype.play = function (...args) {
+  const pause = HTMLMediaElement.prototype.pause;
+  const cancelled = new WeakSet();
+  HTMLMediaElement.prototype.pause = function (...args) {
+    if (preparing) cancelled.add(this);
+    return pause.apply(this, args);
+  };
+  HTMLMediaElement.prototype.play = async function (...args) {
     rememberMedia(this);
+    // Don't lose the opening notes while Electron connects tab capture.
+    // Muted previews and ads must still advance independently.
+    if (!audioReady && !adPlaying && !this.muted && this instanceof HTMLAudioElement) {
+      cancelled.delete(this);
+      if (!preparing) {
+        let finish;
+        const ready = new Promise(resolve => { finish = resolve; });
+        const timeout = setTimeout(() => finish(false), 10000);
+        preparing = { finish, ready, timeout };
+        report('prepareAudio', {});
+      }
+      const pending = preparing;
+      const connected = await pending.ready;
+      if (preparing === pending) preparing = null;
+      clearTimeout(pending.timeout);
+      if (!connected || cancelled.has(this)) throw new DOMException('Playback cancelled', 'AbortError');
+    }
     return play.apply(this, args);
   };
   document.addEventListener('playing', ({ target }) => {
@@ -372,6 +438,10 @@ function installPlaybackBridge(playbackEvent) {
   }, true);
 
   window.musicHubBridge = {
+    setAudioReady(ready) {
+      audioReady = ready;
+      preparing?.finish(ready);
+    },
     pause() {
       if (!hasPlayback()) return;
       const pause = handlers.get('pause');
@@ -380,8 +450,8 @@ function installPlaybackBridge(playbackEvent) {
       else activeMedia?.pause();
     },
     toggle() { button('playpause')?.click(); },
-    next() { button('skip-forward')?.click(); },
-    prev() { button('skip-back')?.click(); },
+    next() { if (!adPlaying) button('skip-forward')?.click(); },
+    prev() { if (!adPlaying) button('skip-back')?.click(); },
     toggleShuffle,
     toggleLike,
     toggleRepeat() {

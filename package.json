@@ -1,13 +1,20 @@
 {
   "name": "music-hub",
   "productName": "Sharmanka",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Sharmanka — Windows music player for your local library, SoundCloud, Yandex Music and Spotify",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "build": "electron-builder --win --publish never",
-    "build:release": "electron-builder --win --x64 --publish never --config.afterSign=scripts/sign-widevine.cjs"
+    "build:release": "electron-builder --win --x64 --publish never --config.afterSign=scripts/sign-widevine.cjs",
+    "build:preview": "npm run native && electron-builder --win --x64 --dir --publish never --config.directories.output=dist/rust-preview --config.afterSign=scripts/sign-widevine.cjs",
+    "native": "node scripts/build-native.cjs",
+    "prestart": "npm run native",
+    "prebuild": "npm run native",
+    "prebuild:release": "npm run native",
+    "test": "npm run native && cargo test --release --locked && node --test tests/core.test.cjs",
+    "smoke": "npm run native && node scripts/test-electron.cjs"
   },
   "build": {
     "appId": "com.sharmanka.app",
@@ -24,6 +31,7 @@
       "preload.js",
       "overlay-preload.js",
       "icon.png",
+      "native/sharmanka.node",
       "icon.ico",
       "background.jpg",
       "src/**/*",
@@ -64,7 +72,11 @@
     },
     "portable": {
       "artifactName": "Sharmanka-Portable-${version}.${ext}"
-    }
+    },
+    "asarUnpack": [
+      "native/sharmanka.node",
+      "src/main/native-worker.js"
+    ]
   },
   "keywords": [
     "music",
@@ -83,10 +95,6 @@
   },
   "dependencies": {
     "@cliqz/adblocker-electron": "^1.34.0",
-    "@xhayper/discord-rpc": "^1.3.4",
-    "basic-ftp": "^5.0.5",
-    "cross-fetch": "^4.1.0",
-    "music-metadata": "^7.14.0",
-    "node-id3": "^0.2.9"
+    "cross-fetch": "^4.1.0"
   }
 }

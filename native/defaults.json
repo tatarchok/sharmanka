@@ -1,0 +1,72 @@
+{
+  "library": {
+    "musicFolder": "",
+    "folders": [],
+    "likedTrackIds": [],
+    "albums": [],
+    "playlists": []
+  },
+  "settings": {
+    "theme": "dark",
+    "discordRpc": true,
+    "minimizeToTray": false,
+    "activeTab": "library",
+    "appearance": {
+      "accentColor": "#6366f1",
+      "bgImage": "",
+      "bgDim": 40,
+      "bgBlur": 10,
+      "bgAnimation": "particles",
+      "bgAnimSensitivity": 100
+    },
+    "equalizer": {
+      "enabled": true,
+      "preset": "flat",
+      "gains": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "overlay": {
+      "enabled": false,
+      "position": "bottom-right"
+    }
+  },
+  "proxy": {
+    "soundcloud": {
+      "enabled": false,
+      "type": "socks5",
+      "host": "",
+      "port": "",
+      "username": "",
+      "password": "",
+      "url": ""
+    },
+    "yandex": {
+      "enabled": false,
+      "type": "socks5",
+      "host": "",
+      "port": "",
+      "username": "",
+      "password": "",
+      "url": ""
+    }
+  },
+  "volume": 0.8,
+  "soundcloud": {
+    "theme": "glassmorphism",
+    "customCss": "",
+    "customJs": ""
+  },
+  "yandex": {
+    "customCssEnabled": true
+  }
+}

@@ -29,7 +29,7 @@ function displayHint(d) {
 
 function saveOverlayPatch(patch) {
   if (!configStoreRef) return;
-  configStoreRef.save({ settings: { overlay: patch } });
+  configStoreRef.save({ settings: { overlay: patch } }).catch(console.warn);
 }
 
 // Same monitor model in the same place wins, then the same model anywhere, then whatever sits in that place

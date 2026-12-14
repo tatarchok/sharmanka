@@ -4,6 +4,7 @@ const CHROME_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 
 
 // Expose secure API to renderer
 contextBridge.exposeInMainWorld('api', {
+  initialAudio: ipcRenderer.sendSync('services:audio-settings'),
   spotify: {
     getAudioSource: () => ipcRenderer.invoke('spotify:audio-source')
   },
@@ -63,9 +64,8 @@ contextBridge.exposeInMainWorld('api', {
   services: {
     getSoundcloudPluginPath: (name) => ipcRenderer.invoke('services:get-sc-plugin', name),
     getSoundcloudThemePath: (name) => ipcRenderer.invoke('services:get-sc-theme', name),
-    getSoundcloudBridge: () => ipcRenderer.invoke('services:get-soundcloud-bridge'),
     getYandexStyle: () => ipcRenderer.invoke('services:get-yandex-style'),
-    getYandexBridge: () => ipcRenderer.invoke('services:get-yandex-bridge')
+    updateAudio: (volume, equalizer) => ipcRenderer.send('services:audio-changed', { volume, equalizer })
   },
 
   // SoundCloud Downloader API

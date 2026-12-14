@@ -1,3 +1,4 @@
 @echo off
 title Sharmanka
-node node_modules\electron\cli.js .
+cd /d "%~dp0"
+call npm start

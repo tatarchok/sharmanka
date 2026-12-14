@@ -898,3 +898,9 @@
   color: var(--text-muted);
   letter-spacing: 0.2px;
 }
+
+/* A row occupies 58px plus 4px table spacing. Keep the scroll offset stable
+   while swapping off-screen rows for a spacer. */
+#library-tracks-tbody { overflow-anchor: none; }
+#library-tracks-tbody .track-row { height: 58px; }
+#library-tracks-tbody td { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

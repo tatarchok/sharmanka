@@ -1,12 +1,9 @@
 const fs = require('fs');
 const path = require('path');
 const fetch = require('cross-fetch');
-let NodeID3 = null;
-try {
-  NodeID3 = require('node-id3');
-} catch (e) {
-  // Will be loaded when module installs
-}
+const native = require('./native');
+const saveDownload = (...args) => native.call('saveDownload', args);
+const selectStream = options => native.call('selectStream', [options]);
 
 class SoundCloudDownloader {
   constructor() {
@@ -368,91 +365,7 @@ class SoundCloudDownloader {
     }
 
     const rawConcat = Buffer.concat(segmentBuffers);
-    return this.extractElementaryStreamFromTs(rawConcat);
-  }
-
-  extractElementaryStreamFromTs(tsBuffer) {
-    if (!Buffer.isBuffer(tsBuffer) || tsBuffer.length < 188 || tsBuffer[0] !== 0x47) {
-      return tsBuffer;
-    }
-
-    const chunks = [];
-    let offset = 0;
-    let audioPid = null;
-
-    while (offset + 188 <= tsBuffer.length) {
-      if (tsBuffer[offset] !== 0x47) {
-        let syncFound = false;
-        for (let i = offset + 1; i <= Math.min(offset + 188, tsBuffer.length - 188); i++) {
-          if (tsBuffer[i] === 0x47 && tsBuffer[i + 188] === 0x47) {
-            offset = i;
-            syncFound = true;
-            break;
-          }
-        }
-        if (!syncFound) {
-          offset += 188;
-          continue;
-        }
-      }
-
-      const byte1 = tsBuffer[offset + 1];
-      const byte2 = tsBuffer[offset + 2];
-      const byte3 = tsBuffer[offset + 3];
-
-      const pusi = (byte1 & 0x40) !== 0;
-      const pid = ((byte1 & 0x1f) << 8) | byte2;
-      const adaptationFieldControl = (byte3 & 0x30) >> 4;
-
-      if (pid === 0 || pid === 1 || pid === 2 || pid === 0x1fff) {
-        offset += 188;
-        continue;
-      }
-
-      let payloadOffset = offset + 4;
-
-      if (adaptationFieldControl === 2) {
-        offset += 188;
-        continue;
-      } else if (adaptationFieldControl === 3) {
-        const adaptationFieldLength = tsBuffer[offset + 4];
-        payloadOffset = offset + 5 + adaptationFieldLength;
-      }
-
-      if (payloadOffset >= offset + 188) {
-        offset += 188;
-        continue;
-      }
-
-      if (pusi) {
-        if (
-          payloadOffset + 9 <= offset + 188 &&
-          tsBuffer[payloadOffset] === 0x00 &&
-          tsBuffer[payloadOffset + 1] === 0x00 &&
-          tsBuffer[payloadOffset + 2] === 0x01
-        ) {
-          const streamId = tsBuffer[payloadOffset + 3];
-          const pesHeaderDataLength = tsBuffer[payloadOffset + 8];
-          const pesPayloadOffset = payloadOffset + 9 + pesHeaderDataLength;
-
-          if (pesPayloadOffset < offset + 188) {
-            audioPid = pid;
-            chunks.push(tsBuffer.subarray(pesPayloadOffset, offset + 188));
-          }
-        } else if (audioPid === null || pid === audioPid) {
-          chunks.push(tsBuffer.subarray(payloadOffset, offset + 188));
-        }
-      } else {
-        if (audioPid === null || pid === audioPid) {
-          chunks.push(tsBuffer.subarray(payloadOffset, offset + 188));
-        }
-      }
-
-      offset += 188;
-    }
-
-    if (chunks.length === 0) return tsBuffer;
-    return Buffer.concat(chunks);
+    return Buffer.from(await native.call('demuxTs', [rawConcat]));
   }
 
   sanitizeFilename(name) {
@@ -474,25 +387,7 @@ class SoundCloudDownloader {
       track = await this.resolveTrack(trackUrlOrIdOrObject);
     }
 
-    // 1. Pick best transcoding: Progressive MP3 preferred, then HLS MP3/AAC
-    let chosenTranscoding = track.transcodings.find(t => 
-      t.format && t.format.protocol === 'progressive' && t.format.mime_type && t.format.mime_type.includes('mpeg')
-    );
-
-    if (!chosenTranscoding) {
-      chosenTranscoding = track.transcodings.find(t => t.format && t.format.protocol === 'progressive');
-    }
-
-    if (!chosenTranscoding) {
-      chosenTranscoding = track.transcodings.find(t => 
-        t.format && t.format.protocol === 'hls' && t.format.mime_type && t.format.mime_type.includes('mpeg')
-      );
-    }
-
-    if (!chosenTranscoding && track.transcodings.length > 0) {
-      chosenTranscoding = track.transcodings[0];
-    }
-
+    const chosenTranscoding = await selectStream(track.transcodings);
     if (!chosenTranscoding || !chosenTranscoding.url) {
       throw new Error('Не удалось найти подходящий аудиопоток для скачивания');
     }
@@ -518,67 +413,12 @@ class SoundCloudDownloader {
       }
     }
 
-    // 5. Apply ID3 Tags
-    let finalBuffer = audioBuffer;
-    if (!NodeID3) {
-      try { NodeID3 = require('node-id3'); } catch(e) {}
-    }
-
-    if (NodeID3) {
-      try {
-        const tags = {
-          title: track.title,
-          artist: track.artist,
-          album: (track.album && track.album !== 'SoundCloud') ? track.album : '',
-          genre: track.genre || 'Music',
-          year: track.year || String(new Date().getFullYear()),
-          encodedBy: 'SoundCloud',
-          comment: {
-            language: 'eng',
-            text: `Downloaded from SoundCloud: ${track.permalinkUrl}`
-          }
-        };
-
-        if (coverBuffer) {
-          tags.image = {
-            mime: 'image/jpeg',
-            type: { id: 3, name: 'front cover' },
-            description: 'SoundCloud Artwork',
-            imageBuffer: coverBuffer
-          };
-        }
-
-        const tagged = NodeID3.write(tags, audioBuffer);
-        if (tagged && tagged.length > 0) {
-          finalBuffer = tagged;
-        }
-      } catch (err) {
-        console.warn('Failed to embed ID3 tags with node-id3:', err.message);
-      }
-    }
-
-    // 6. Save to disk
-    const cleanArtist = this.sanitizeFilename(track.artist || 'SoundCloud');
-    const cleanTitle = this.sanitizeFilename(track.title || 'Track');
-    let baseFileName = `${cleanArtist} - ${cleanTitle}`;
-    let fileName = `${baseFileName}.mp3`;
-    let filePath = path.join(targetFolder, fileName);
-
-    let counter = 1;
-    while (fs.existsSync(filePath)) {
-      fileName = `${baseFileName} (${counter}).mp3`;
-      filePath = path.join(targetFolder, fileName);
-      counter++;
-    }
-
-    fs.writeFileSync(filePath, finalBuffer);
-
-    return {
-      success: true,
-      filePath,
-      filename: fileName,
-      track
-    };
+    const saved = await saveDownload(targetFolder, audioBuffer, {
+      title: track.title || 'Track', artist: track.artist || 'SoundCloud',
+      genre: track.genre || 'Music', album: track.album === 'SoundCloud' ? '' : track.album || '',
+      year: track.year || new Date().getFullYear()
+    }, coverBuffer);
+    return { ...saved, track };
   }
 
   async downloadPlaylist(playlistData, targetMusicFolder, onProgress = null) {
@@ -599,7 +439,7 @@ class SoundCloudDownloader {
       try {
         albumCoverBuffer = await this.downloadBuffer(playlistData.artworkUrl);
         if (albumCoverBuffer && albumCoverBuffer.length > 0) {
-          fs.writeFileSync(path.join(albumFolderPath, 'cover.jpg'), albumCoverBuffer);
+          await fs.promises.writeFile(path.join(albumFolderPath, 'cover.jpg'), albumCoverBuffer);
         }
       } catch (err) {
         console.warn('Failed to download album cover:', err.message);
@@ -665,21 +505,7 @@ class SoundCloudDownloader {
         }
 
         const transcodings = fullTrack.media?.transcodings || fullTrack.transcodings || [];
-        let chosenTranscoding = transcodings.find(t => 
-          t.format && t.format.protocol === 'progressive' && t.format.mime_type && t.format.mime_type.includes('mpeg')
-        );
-        if (!chosenTranscoding) {
-          chosenTranscoding = transcodings.find(t => t.format && t.format.protocol === 'progressive');
-        }
-        if (!chosenTranscoding) {
-          chosenTranscoding = transcodings.find(t => 
-            t.format && t.format.protocol === 'hls' && t.format.mime_type && t.format.mime_type.includes('mpeg')
-          );
-        }
-        if (!chosenTranscoding && transcodings.length > 0) {
-          chosenTranscoding = transcodings[0];
-        }
-
+        const chosenTranscoding = await selectStream(transcodings);
         if (!chosenTranscoding || !chosenTranscoding.url) {
           continue;
         }
@@ -701,44 +527,12 @@ class SoundCloudDownloader {
           } catch(e) {}
         }
 
-        let finalBuffer = audioBuffer;
-        if (!NodeID3) {
-          try { NodeID3 = require('node-id3'); } catch(e) {}
-        }
-
-        if (NodeID3) {
-          try {
-            const tags = {
-              title: trackTitle,
-              artist: trackArtist,
-              album: playlistData.title,
-              genre: fullTrack.genre || playlistData.genre || 'SoundCloud',
-              year: playlistData.year,
-              trackNumber: `${trackIndex}/${totalTracks}`,
-              comment: {
-                language: 'eng',
-                text: `Downloaded from SoundCloud: ${playlistData.permalinkUrl}`
-              }
-            };
-            if (coverBuf) {
-              tags.image = {
-                mime: 'image/jpeg',
-                type: { id: 3, name: 'front cover' },
-                description: 'Album Artwork',
-                imageBuffer: coverBuf
-              };
-            }
-            const tagged = NodeID3.write(tags, audioBuffer);
-            if (tagged && tagged.length > 0) finalBuffer = tagged;
-          } catch(e) {}
-        }
-
-        const cleanTitle = this.sanitizeFilename(trackTitle);
-        const fileName = `${padIndex}. ${cleanTitle}.mp3`;
-        const filePath = path.join(albumFolderPath, fileName);
-
-        fs.writeFileSync(filePath, finalBuffer);
-        downloadedFiles.push(filePath);
+        const saved = await saveDownload(albumFolderPath, audioBuffer, {
+          title: trackTitle, artist: trackArtist, album: playlistData.title,
+          genre: fullTrack.genre || playlistData.genre || 'SoundCloud',
+          year: playlistData.year, trackNumber: Number(trackIndex), prefix: String(padIndex)
+        }, coverBuf);
+        downloadedFiles.push(saved.filePath);
         downloadedCount++;
       } catch (trackErr) {
         console.warn(`Error downloading track ${index + 1} of album:`, trackErr.message);

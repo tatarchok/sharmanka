@@ -30,6 +30,10 @@ class LibraryUI {
   }
 
   async init() {
+    this.scroller = document.querySelector('.library-view');
+    this.encoder = new TextEncoder();
+    this.scroller.addEventListener('scroll', () => this.paintTrackRows(), { passive: true });
+    new ResizeObserver(() => this.paintTrackRows()).observe(this.scroller);
     this.bindEvents();
     this.bindAlbumEvents();
     this.bindEditAlbumModal();
@@ -403,6 +407,7 @@ class LibraryUI {
           const idx = this.tracks.findIndex(t => t.id === res.track.id);
           if (idx !== -1) {
             this.tracks[idx] = { ...this.tracks[idx], ...res.track };
+            this.indexedTracks = null;
           }
 
           // If current local player queue contains this track, update it
@@ -669,28 +674,62 @@ class LibraryUI {
     }
   }
 
-  getFilteredTracks() {
-    return this.tracks
-      .filter(track => {
-        if (this.currentFilter === 'local' && track.source !== 'local') return false;
-        if (this.currentFilter === 'soundcloud' && track.source !== 'soundcloud') return false;
-        if (this.currentFilter === 'liked' && !track.isLiked) return false;
-        // files lying right in a library root folder (incl. SoundCloud downloads), not inside an album folder
-        if (this.currentFilter === 'noalbum' && track.subfolderAlbum) return false;
+  writeSearchBuffer(value) {
+    const bytes = this.encoder.encode(value);
+    const ptr = playerCore.search_buffer(bytes.length);
+    new Uint8Array(playerCore.memory.buffer, ptr, bytes.length).set(bytes);
+    return bytes.length;
+  }
 
-        if (this.searchQuery) {
-          const title = (track.title || '').toLowerCase();
-          const artist = (track.artist || '').toLowerCase();
-          const album = (track.album || '').toLowerCase();
-          const filename = (track.filename || '').toLowerCase();
-          return title.includes(this.searchQuery) ||
-                 artist.includes(this.searchQuery) ||
-                 album.includes(this.searchQuery) ||
-                 filename.includes(this.searchQuery);
-        }
-        return true;
-      })
-      .sort((a, b) => (b.mtime || 0) - (a.mtime || 0));
+  getFilteredTracks() {
+    // The Rust catalog is already sorted by modification time.
+    let rows = this.tracks;
+    if (this.searchQuery && rows.length) {
+      if (this.indexedTracks !== rows) {
+        this.writeSearchBuffer(rows.map(t => [t.title, t.artist, t.album, t.filename].join('\n').replaceAll('\0', '')).join('\0'));
+        playerCore.build_index();
+        this.indexedTracks = rows;
+      }
+      const ptr = playerCore.search(this.writeSearchBuffer(this.searchQuery));
+      const ids = new Uint32Array(playerCore.memory.buffer, ptr, playerCore.match_count());
+      rows = Array.from(ids, i => this.tracks[i]);
+    }
+    switch (this.currentFilter) {
+      case 'liked': return rows.filter(t => t.isLiked);
+      case 'noalbum': return rows.filter(t => !t.subfolderAlbum);
+      case 'local':
+      case 'soundcloud': return rows.filter(t => t.source === this.currentFilter);
+      default: return rows;
+    }
+  }
+
+  paintTrackRows() {
+    const view = this.trackView;
+    if (!view || this.currentSubnav !== 'tracks') return;
+    const { rows, body, stride } = view;
+    const height = this.scroller.clientHeight || 900;
+    const top = this.scroller.getBoundingClientRect().top - body.getBoundingClientRect().top;
+    const first = playerCore.first_row(top, rows.length, stride);
+    const end = Math.min(rows.length, first + Math.ceil(height / stride) + 24);
+    if (first === view.first && end === view.end) return;
+    const fragment = document.createDocumentFragment();
+    const spacer = count => {
+      if (count < 1) return;
+      const row = document.createElement('tr');
+      row.setAttribute('aria-hidden', 'true');
+      row.style.height = (count * stride - 4) + 'px';
+      fragment.append(row);
+    };
+    spacer(first);
+    const keep = new Map();
+    for (let i = first; i < end; i++) {
+      const row = view.nodes.get(i) || this.createTrackTableRow(rows[i], i+1, rows);
+      keep.set(i, row);
+      fragment.append(row);
+    }
+    spacer(rows.length - end);
+    body.replaceChildren(fragment);
+    Object.assign(view, { first, end, nodes: keep });
   }
 
   renderTracks() {
@@ -700,6 +739,8 @@ class LibraryUI {
     if (!container) return;
 
     const filtered = this.getFilteredTracks();
+    this.trackView = null;
+    if (this.indexedTracks !== this.tracks) this.indexedTracks = null;
 
     if (this.tracks.length === 0) {
       if (tableEl) tableEl.style.display = 'none';
@@ -723,10 +764,8 @@ class LibraryUI {
       return;
     }
 
-    filtered.forEach((track, index) => {
-      const tr = this.createTrackTableRow(track, index + 1, filtered);
-      container.appendChild(tr);
-    });
+    this.trackView = { rows: filtered, body: container, stride: 62, nodes: new Map() };
+    this.paintTrackRows();
   }
 
   formatTime(seconds) {
@@ -782,7 +821,7 @@ class LibraryUI {
       : '—';
 
     const artHtml = track.coverArt 
-      ? `<img class="track-art-thumb" src="${track.coverArt}" alt="art" />`
+      ? `<img class="track-art-thumb" loading="lazy" decoding="async" alt="art" />`
       : `<div class="track-art-thumb">
           <svg xmlns="http://www.w3.org/2000/svg" height="20px" viewBox="0 -960 960 960" width="20px" fill="currentColor">
             <path d="M400-120q-66 0-113-47t-47-113q0-66 47-113t113-47q23 0 42.5 5.5T480-418v-422h240v160H560v400q0 66-47 113t-113 47Z"/>
@@ -811,12 +850,12 @@ class LibraryUI {
         <div class="track-title-col">
           ${artHtml}
           <div class="track-info-text">
-            <span class="track-title" title="${track.title || track.filename}">${track.title || track.filename}</span>
-            <span class="track-artist" title="${track.artist || ''}">${track.artist || 'Неизвестный исполнитель'}</span>
+            <span class="track-title"></span>
+            <span class="track-artist"></span>
           </div>
         </div>
       </td>
-      <td><span title="${displayAlbum !== '—' ? displayAlbum : ''}">${displayAlbum}</span></td>
+      <td><span class="album-name"></span></td>
       <td>${this.qualityBadgeHtml(track)}</td>
       <td>${sourceBadge}</td>
       <td>${durationStr}</td>
@@ -828,6 +867,11 @@ class LibraryUI {
         </button>
       </td>
     `;
+
+    tr.querySelector('.track-title').textContent = track.title || track.filename;
+    tr.querySelector('.track-artist').textContent = track.artist || 'Неизвестный исполнитель';
+    tr.querySelector('.album-name').textContent = displayAlbum;
+    if (track.coverArt) tr.querySelector('img.track-art-thumb').src = track.coverArt;
 
     // Play on click
     tr.addEventListener('click', (e) => {
@@ -1014,6 +1058,13 @@ class LibraryUI {
       document.querySelectorAll('.filter-pill').forEach(p => p.classList.toggle('active', (p.dataset.filter || 'all') === 'all'));
       this.switchSubnav('tracks');
       viewId = 'library-subview-tracks';
+      const view = this.trackView;
+      const index = view?.rows.findIndex(t => t.id === track.id);
+      if (index >= 0) {
+        const offset = view.body.getBoundingClientRect().top - this.scroller.getBoundingClientRect().top;
+        this.scroller.scrollTop += offset + view.stride * index - this.scroller.clientHeight / 2;
+        this.paintTrackRows();
+      }
     }
 
     requestAnimationFrame(() => {

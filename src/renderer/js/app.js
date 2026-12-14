@@ -31,7 +31,7 @@ class AppController {
     this.setupShortcuts();
 
     // Restore volume slider from config
-    const savedVol = typeof this.config.volume === 'number' ? this.config.volume : 0.8;
+    const savedVol = window.localPlayer.audio.volume;
     const volSlider = document.getElementById('vol-slider');
     if (volSlider) volSlider.value = savedVol;
     window.localPlayer.setVolume(savedVol);
@@ -157,7 +157,7 @@ class AppController {
     if (!wv) return;
 
     // Preload must be set before src: it attaches the bridge before SoundCloud creates its audio elements
-    wv.setAttribute('preload', new URL('../injected/soundcloud/sc-preload.js', window.location.href).href);
+    wv.setAttribute('preload', new URL('../injected/soundcloud/sc-bridge.js', window.location.href).href);
     wv.src = 'https://soundcloud.com';
     this.webviewsLoaded.soundcloud = true;
 
@@ -198,25 +198,17 @@ class AppController {
     });
 
     const injectScripts = async () => {
+      window.localPlayer.sendWebviewCommand(wv.id, 'setVolume', window.localPlayer.audio.volume);
+      window.localPlayer.sendWebviewCommand(wv.id, 'setEqualizer', window.localPlayer.equalizer);
       try {
         const sciCss = await window.api.services.getSoundcloudThemePath('SCI.css');
         const themeCss = await window.api.services.getSoundcloudThemePath('Glassmorphism.css');
         const sciJs = await window.api.services.getSoundcloudPluginPath('SCI.js');
-        const bridgeJs = await window.api.services.getSoundcloudBridge();
 
         if (sciCss) { try { await wv.insertCSS(sciCss); } catch (e) {} }
         if (themeCss) { try { await wv.insertCSS(themeCss); } catch (e) {} }
         if (sciJs) {
           try { await wv.executeJavaScript(sciJs); } catch (err) {}
-        }
-        if (bridgeJs) {
-          try { await wv.executeJavaScript(bridgeJs); } catch (err) {}
-        }
-
-        const curVol = window.localPlayer?.audio?.volume || 0.8;
-        window.localPlayer.sendWebviewCommand('wv-soundcloud', 'setVolume', curVol);
-        if (window.localPlayer?.equalizer) {
-          window.localPlayer.sendWebviewCommand('wv-soundcloud', 'setEqualizer', window.localPlayer.equalizer);
         }
         if (window.bgVisualizer?.isActive()) {
           window.localPlayer.sendWebviewCommand('wv-soundcloud', 'setVisualizer', true);
@@ -225,8 +217,6 @@ class AppController {
     };
 
     wv.addEventListener('dom-ready', injectScripts);
-    wv.addEventListener('did-stop-loading', injectScripts);
-    wv.addEventListener('did-navigate-in-page', injectScripts);
   }
 
 
@@ -235,6 +225,7 @@ class AppController {
     const wv = document.getElementById('wv-yandex');
     if (!wv) return;
 
+    wv.setAttribute('preload', new URL('../injected/yandex/yandex-bridge.js', window.location.href).href);
     wv.src = 'https://music.yandex.ru';
     this.webviewsLoaded.yandex = true;
 
@@ -248,19 +239,11 @@ class AppController {
     });
 
     const injectScripts = async () => {
+      window.localPlayer.sendWebviewCommand(wv.id, 'setVolume', window.localPlayer.audio.volume);
+      window.localPlayer.sendWebviewCommand(wv.id, 'setEqualizer', window.localPlayer.equalizer);
       try {
         const yandexCss = await window.api.services.getYandexStyle();
-        const bridgeJs = await window.api.services.getYandexBridge();
         if (yandexCss) wv.insertCSS(yandexCss);
-        if (bridgeJs) {
-          try { await wv.executeJavaScript(bridgeJs); } catch (err) {}
-        }
-
-        const curVol = window.localPlayer?.audio?.volume || 0.8;
-        window.localPlayer.sendWebviewCommand('wv-yandex', 'setVolume', curVol);
-        if (window.localPlayer?.equalizer) {
-          window.localPlayer.sendWebviewCommand('wv-yandex', 'setEqualizer', window.localPlayer.equalizer);
-        }
         if (window.bgVisualizer?.isActive()) {
           window.localPlayer.sendWebviewCommand('wv-yandex', 'setVisualizer', true);
         }
@@ -268,8 +251,6 @@ class AppController {
     };
 
     wv.addEventListener('dom-ready', injectScripts);
-    wv.addEventListener('did-stop-loading', injectScripts);
-    wv.addEventListener('did-navigate-in-page', injectScripts);
   }
 
   loadSpotifyWebview() {
@@ -294,6 +275,7 @@ class AppController {
     wv.addEventListener('ipc-message', ({ channel, args }) => {
       if (channel !== 'spotify:playback') return;
       const [event, data] = args;
+      if (event === 'prepareAudio') window.localPlayer.startSpotifyAudio(true);
       if (event === 'ad' && typeof data?.isAd === 'boolean') window.localPlayer.setSpotifyAdPlaying(data.isAd);
       if (['track', 'state', 'progress', 'modes', 'like'].includes(event) && data && typeof data === 'object') {
         window.localPlayer.handleServiceBridgeMessage('spotify', event, data);

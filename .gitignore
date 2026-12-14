@@ -24,3 +24,7 @@ Desktop.ini
 
 # Website is published separately
 site/
+
+/target/
+/native/*.node
+/src/renderer/js/player-core.js

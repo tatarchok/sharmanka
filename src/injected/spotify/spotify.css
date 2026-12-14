@@ -56,6 +56,12 @@ div:has(#Desktop_PanelContainer_Id):not(:has(#main-view, #Desktop_LeftSidebar_Id
   display: none !important;
 }
 
+/* Preserve the media element and layout during an ad break. */
+[data-sharmanka-spotify-interruption] {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
 /* Reserve the right edge for Sharmanka's floating reload button. */
 #global-nav-bar,
 [data-testid="global-nav-bar"] {

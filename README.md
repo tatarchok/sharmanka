@@ -44,14 +44,19 @@ Windows 10 / 11 · x64 · Electron
 
 ## Запуск из исходников
 
-Нужен [Node.js](https://nodejs.org/) 20 или новее.
+Для сборки из исходников нужны [Node.js](https://nodejs.org/) 20 или новее, [Rust](https://rustup.rs/) stable и инструменты сборки Visual Studio с компонентом «Разработка классических приложений на C++». Для Windows используйте 64-разрядный Node.js и Rust с целью x86_64-pc-windows-msvc.
 
 ```bash
-npm install
+rustup target add wasm32-unknown-unknown
+npm ci
 npm start
 ```
 
 Приложение использует сборку Electron от [castlabs](https://github.com/castlabs/electron-releases) с поддержкой Widevine — она нужна для воспроизведения защищённого контента в веб-сервисах. `npm install` скачает её автоматически.
+
+При запуске из исходников и перед упаковкой npm собирает модуль Rust для Node-API и код плеера для WebAssembly. Готовая сборка содержит оба модуля. Для её запуска Rust и Node.js устанавливать не нужно.
+
+Команда `npm test` проверяет ядро, воспроизведение и WebDAV на локальном тестовом сервере. Для проверки интерфейса используйте `npm run smoke`. Она запускает Electron с временным профилем, проигрывает беззвучный WAV, проверяет список из 5 000 треков и открывает страницы трёх сервисов. Для страниц потребуется сеть. Тест не входит в аккаунты.
 
 ### Сборка установщика
 
@@ -66,6 +71,8 @@ python -m pip install --upgrade castlabs-evs
 npm run build:release
 ```
 
+Для локальной проверки Spotify в упакованном приложении используйте `npm run build:preview` с настроенным EVS. При необходимости задайте переменную `EVS_PYTHON` с путём к Python, в котором установлен клиент. Эта команда подписывает исполняемый файл через Castlabs и проверяет подпись в `dist/rust-preview/win-unpacked`. При запуске оставьте `Sharmanka.exe.sig` рядом с `Sharmanka.exe`. Обычная сборка `npm run build` пропускает подпись EVS и не подходит для проверки защищённого воспроизведения.
+
 Установщик NSIS и портативная версия появятся в `dist/`. Скрипт релиза проверяет подпись приложения перед упаковкой.
 
 ## Структура проекта
@@ -74,7 +81,16 @@ npm run build:release
 main.js                  главный процесс Electron: окна, IPC, сессии сервисов
 preload.js               API для интерфейса (contextBridge)
 overlay-preload.js       API для мини-плеера
-src/main/                медиатека, WebDAV, прокси, обложки, тексты, скачивание SoundCloud
+native/lib.rs            нативный модуль Rust, настройки и фоновые задачи
+native/catalog.rs        медиатека, альбомы, избранное и плейлисты
+native/media.rs          чтение аудиофайлов, обложек и запись тегов
+native/dav.rs            WebDAV и чтение диапазонов для метаданных
+native/online.rs         поиск обложек и текстов, синхронизация LRC
+native/player.rs         анализ цвета обложки, извлечение аудио из MPEG-TS
+native/proxy.rs          сетевые настройки для сессий сервисов
+native/renderer.rs       очередь, перемешивание, спектр и ритм в WebAssembly
+native/search.rs         поисковый индекс и видимый диапазон строк
+src/main/                адаптеры Electron, мини-плеер и интеграция SoundCloud
 src/renderer/            интерфейс приложения (HTML / CSS / JS)
 src/injected/            скрипты и стили для SoundCloud, Яндекс Музыки и Spotify
 ```

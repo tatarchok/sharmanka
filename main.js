@@ -14,12 +14,10 @@ const {
 const path = require('path');
 const fs = require('fs');
 
-const ConfigStore = require('./src/main/config-store');
-const LibraryManager = require('./src/main/library-manager');
+const native = require('./src/main/native');
 const adBlockerManager = require('./src/main/adblocker');
 const scDownloader = require('./src/main/sc-downloader');
 const overlayManager = require('./src/main/overlay-manager');
-const lyricsService = require('./src/main/lyrics');
 const { accentFromCover } = require('./src/main/cover-color');
 const { remoteStorage, RemoteStorage, isRemotePath, canonicalUrl, urlPath } = require('./src/main/remote-storage');
 
@@ -56,7 +54,22 @@ let mainWindow = null;
 let spotifyGuest = null;
 let tray = null;
 let configStore = null;
-let libraryManager = null;
+let lastScanError = null;
+const serviceSessions = new Set();
+const guests = new Set();
+
+async function nativeCall(command, args = [], channel = '') {
+  try {
+    const result = await native.call('run', [command, args, remoteStorage.credentials(), channel], progress => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('library:' + channel + '-progress', progress);
+    });
+    if (channel === 'scan') lastScanError = null;
+    return result;
+  } catch (error) {
+    if (channel === 'scan') lastScanError = error.message;
+    throw error;
+  }
+}
 
 function createWindow() {
   const iconPath = path.join(__dirname, 'icon.png');
@@ -82,6 +95,13 @@ function createWindow() {
   const serviceHosts = new Set(['open.spotify.com', 'soundcloud.com', 'www.soundcloud.com', 'music.yandex.ru', 'music.yandex.com']);
   const buttonTooltipStyles = 'html:has(:is(button, [role="button"], [role="tab"]):hover) :is([role="tooltip"], .tooltip, [data-testid="tooltip"]) { display: none !important; }';
   mainWindow.webContents.on('did-attach-webview', (_event, guest) => {
+    // Never let an uninitialised service send audio directly to the speakers.
+    guest.setAudioMuted(true);
+    guest.on('did-start-navigation', ({ isSameDocument, isMainFrame }) => {
+      if (isMainFrame && !isSameDocument) guest.setAudioMuted(true);
+    });
+    guests.add(guest);
+    guest.once('destroyed', () => guests.delete(guest));
     if (guest.session === session.fromPartition(SPOTIFY_PARTITION)) {
       spotifyGuest = guest;
       guest.once('destroyed', () => { if (spotifyGuest === guest) spotifyGuest = null; });
@@ -107,7 +127,9 @@ function createWindow() {
 function setupProtocols() {
   protocol.registerFileProtocol('atom', (request, callback) => {
     const url = request.url.replace(/^atom:\/\/art\//, '');
-    const decodedUrl = decodeURI(url);
+    let decodedUrl;
+    try { decodedUrl = decodeURIComponent(url.split('?')[0]); } catch { return callback({ error: -6 }); }
+    if (!/^[\w.-]+\.(?:png|jpe?g|webp|gif)$/i.test(decodedUrl)) return callback({ error: -6 });
     const artPath = path.join(app.getPath('userData'), 'album-art', decodedUrl);
     callback({ path: artPath });
   });
@@ -125,7 +147,7 @@ async function setupSessions() {
     
     ses.webRequest.onBeforeSendHeaders((details, callback) => {
       // Network music storage: the <audio> element cannot send credentials itself
-      const remoteAuth = remoteStorage.authHeaderFor(details.url);
+      const remoteAuth = ses === session.defaultSession && remoteStorage.authHeaderFor(details.url);
       if (remoteAuth) {
         details.requestHeaders['Authorization'] = remoteAuth;
         callback({ requestHeaders: details.requestHeaders });
@@ -143,7 +165,7 @@ async function setupSessions() {
 
       // Network music storage: allow the player (crossOrigin="anonymous", needed for the
       // equalizer's Web Audio graph) to read the audio stream
-      if (remoteStorage.origin && details.url.startsWith(remoteStorage.origin)) {
+      if (ses === session.defaultSession && remoteStorage.contains(details.url)) {
         for (const key of Object.keys(responseHeaders)) {
           if (/^access-control-allow-(origin|credentials)$/i.test(key)) delete responseHeaders[key];
         }
@@ -176,6 +198,7 @@ async function setupSessions() {
   const scSession = session.fromPartition('persist:soundcloud');
   const ymSession = session.fromPartition('persist:yandexmusic');
   const spotifySession = session.fromPartition(SPOTIFY_PARTITION);
+  for (const active of [scSession, ymSession, spotifySession]) serviceSessions.add(active);
   spotifySession.setUserAgent(CHROME_UA);
 
   applyUserAgentAndSecurity(session.defaultSession);
@@ -279,6 +302,7 @@ function setupIpc() {
   // Proxy IPC
   ipcMain.handle('proxy:set-proxy', async (_event, proxyData) => {
     const { service, enabled, type, host, port, username, password, url } = proxyData;
+    if (!['soundcloud', 'yandex'].includes(service)) throw new Error('Неизвестный сервис');
     const currentCfg = configStore.get() || {};
     const proxyCfg = { ...(currentCfg.proxy || {}) };
     proxyCfg[service] = {
@@ -290,7 +314,7 @@ function setupIpc() {
       password: (password || '').trim(),
       url: (url || '').trim()
     };
-    configStore.set('proxy', proxyCfg);
+    await configStore.set('proxy', proxyCfg);
 
     let targetSession = null;
     if (service === 'soundcloud') targetSession = session.fromPartition('persist:soundcloud');
@@ -331,7 +355,7 @@ function setupIpc() {
   });
 
   ipcMain.handle('config:save', async (_event, newConfig) => {
-    configStore.save(newConfig);
+    await configStore.save(newConfig);
     overlayManager.onSettingsChanged();
     return configStore.get();
   });
@@ -363,63 +387,21 @@ function setupIpc() {
   });
 
   // Library IPC
-  ipcMain.handle('library:get-tracks', async () => {
-    return libraryManager.getTrackList();
-  });
-
-  ipcMain.handle('library:get-albums', async () => {
-    return libraryManager.getAlbums();
-  });
-
-  ipcMain.handle('library:add-album-folder', async (_event, folderPath) => {
-    return await libraryManager.addAlbumFromFolder(folderPath);
-  });
-
-  ipcMain.handle('library:update-album', async (_event, albumData) => {
-    return await libraryManager.updateAlbum(albumData);
-  });
-
-  ipcMain.handle('library:update-track', async (_event, trackData) => {
-    return await libraryManager.updateTrack(trackData);
-  });
-
-  ipcMain.handle('library:delete-album', async (_event, albumId, deleteFromDisk = true) => {
-    return await libraryManager.deleteAlbum(albumId, deleteFromDisk);
-  });
-
-  ipcMain.handle('library:get-playlists', async () => {
-    return libraryManager.getPlaylists();
-  });
-
-  ipcMain.handle('library:create-playlist', async (_event, name, trackIds) => {
-    return libraryManager.createPlaylist(name, trackIds);
-  });
-
-  ipcMain.handle('library:set-playlist-tracks', async (_event, id, trackIds) => {
-    return libraryManager.setPlaylistTracks(id, trackIds);
-  });
-
-  ipcMain.handle('library:delete-playlist', async (_event, id) => {
-    return libraryManager.deletePlaylist(id);
-  });
-
-  ipcMain.handle('library:rename-playlist', async (_event, id, name) => {
-    return libraryManager.renamePlaylist(id, name);
-  });
-
-  ipcMain.handle('library:add-to-playlist', async (_event, playlistId, trackId) => {
-    return libraryManager.addTrackToPlaylist(playlistId, trackId);
-  });
-
-  ipcMain.handle('library:remove-from-playlist', async (_event, playlistId, trackId) => {
-    return libraryManager.removeTrackFromPlaylist(playlistId, trackId);
-  });
+  for (const command of [
+    'get-tracks', 'get-albums', 'add-album-folder', 'update-album', 'update-track',
+    'delete-album', 'get-playlists', 'create-playlist', 'set-playlist-tracks',
+    'delete-playlist', 'rename-playlist', 'add-to-playlist', 'remove-from-playlist',
+    'toggle-like', 'delete-track'
+  ]) {
+    ipcMain.handle('library:' + command, (event, ...args) => {
+      if (event.sender !== mainWindow?.webContents) throw new Error('Недоступно для сервисов');
+      return nativeCall(command, args);
+    });
+  }
 
   // Online artwork for tracks/albums without covers; runs in the background after a scan
   const runCoverSearch = async () => {
-    const result = await libraryManager.fetchMissingCovers((progress) => {
-      mainWindow?.webContents.send('library:covers-progress', progress);
-    });
+    const result = await nativeCall('find-covers', [], 'covers');
     if (result && result.changed) {
       mainWindow?.webContents.send('library:tracks-updated');
     }
@@ -428,9 +410,7 @@ function setupIpc() {
   };
 
   ipcMain.handle('library:scan-folders', async () => {
-    const tracks = await libraryManager.scanAllFolders((progress) => {
-      mainWindow?.webContents.send('library:scan-progress', progress);
-    });
+    const tracks = await nativeCall('scan-folders', [], 'scan');
     if ((configStore.get('library') || {}).autoCovers !== false) {
       runCoverSearch().catch(err => console.warn('Cover search failed:', err.message));
     }
@@ -441,14 +421,6 @@ function setupIpc() {
     return await runCoverSearch();
   });
 
-  ipcMain.handle('library:toggle-like', async (_event, trackId) => {
-    return libraryManager.toggleLike(trackId);
-  });
-
-  ipcMain.handle('library:delete-track', async (_event, trackId, deleteFile = true) => {
-    return libraryManager.deleteTrack(trackId, deleteFile);
-  });
-
   // Network music storage (WebDAV) IPC
   const readRemoteForm = (form) => {
     const url = String(form?.url || '').trim();
@@ -456,24 +428,24 @@ function setupIpc() {
     const saved = (configStore.get('library') || {}).remote || {};
     const username = String(form?.username || '').trim();
     // Empty password field = keep the saved one (it is never sent back to the renderer)
-    const password = form?.password ? String(form.password) : RemoteStorage.decryptPassword(saved.password);
+    const password = form?.password ? String(form.password) : (saved.url === canonicalUrl(url) && saved.username === username ? RemoteStorage.decryptPassword(saved.password) : '');
     return { url: canonicalUrl(url), username, password };
   };
 
   ipcMain.handle('remote:test', async (_event, form) => {
     const { url, username, password } = readRemoteForm(form);
-    return await remoteStorage.test({ url, username, password });
+    return await nativeCall('remote:test', [{ url, username, password }]);
   });
 
   ipcMain.handle('remote:connect', async (_event, form) => {
     const { url, username, password } = readRemoteForm(form);
-    const test = await remoteStorage.test({ url, username, password });
+    const test = await nativeCall('remote:test', [{ url, username, password }]);
 
     const libraryConfig = configStore.get('library') || {};
     libraryConfig.remote = { url, username, password: RemoteStorage.encryptPassword(password) };
     libraryConfig.musicFolder = url;
     libraryConfig.folders = [url];
-    configStore.set('library', libraryConfig);
+    await configStore.set('library', libraryConfig);
     remoteStorage.configure(libraryConfig.remote);
     return { ...test, config: configStore.get() };
   });
@@ -486,7 +458,7 @@ function setupIpc() {
       libraryConfig.musicFolder = '';
       libraryConfig.folders = (libraryConfig.folders || []).filter(f => !isRemotePath(f));
     }
-    configStore.set('library', libraryConfig);
+    await configStore.set('library', libraryConfig);
     remoteStorage.configure(null);
     return configStore.get();
   });
@@ -497,7 +469,7 @@ function setupIpc() {
       url: remote.url || '',
       username: remote.username || '',
       hasPassword: !!remote.password,
-      lastScanError: libraryManager.lastScanError || null
+      lastScanError: lastScanError
     };
   });
 
@@ -508,7 +480,7 @@ function setupIpc() {
 
   // Lyrics IPC (Now Playing view)
   ipcMain.handle('lyrics:get', async (_event, query) => {
-    return await lyricsService.getLyrics(query || {});
+    return await nativeCall('lyrics:get', [query || {}]);
   });
 
   // Shell IPC
@@ -569,24 +541,33 @@ function setupIpc() {
     return fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8') : '';
   });
 
-  ipcMain.handle('services:get-soundcloud-bridge', async () => {
-    const filePath = path.join(__dirname, 'src', 'injected', 'soundcloud', 'sc-bridge.js');
-    return fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8') : '';
+  // The shell and each isolated preload need the same values before page scripts
+  // run. Read only audio settings from memory, never the full profile in a guest.
+  let liveAudio;
+  ipcMain.on('services:audio-changed', (event, audio) => {
+    if (event.sender === mainWindow?.webContents) liveAudio = audio;
   });
-
-  // Sync variant for the SoundCloud webview preload, which must attach the bridge before page scripts run
-  ipcMain.on('services:get-soundcloud-bridge-sync', (event) => {
-    const filePath = path.join(__dirname, 'src', 'injected', 'soundcloud', 'sc-bridge.js');
-    event.returnValue = fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8') : '';
+  ipcMain.on('services:audio-settings', event => {
+    const config = configStore.get();
+    const volume = liveAudio?.volume ?? config.volume;
+    const eq = liveAudio?.equalizer ?? config.settings?.equalizer;
+    event.returnValue = {
+      volume: Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : 0.8,
+      equalizer: eq && {
+        enabled: eq.enabled !== false,
+        gains: Array.from({ length: 10 }, (_, i) => Number.isFinite(eq.gains?.[i]) ? eq.gains[i] : 0)
+      }
+    };
+  });
+  ipcMain.on('services:audio-ready', event => {
+    const guest = event.sender;
+    if (guests.has(guest) && guest !== spotifyGuest && event.senderFrame === guest.mainFrame) {
+      guest.setAudioMuted(false);
+    }
   });
 
   ipcMain.handle('services:get-yandex-style', async () => {
     const filePath = path.join(__dirname, 'src', 'injected', 'yandex', 'yandex.css');
-    return fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8') : '';
-  });
-
-  ipcMain.handle('services:get-yandex-bridge', async () => {
-    const filePath = path.join(__dirname, 'src', 'injected', 'yandex', 'yandex-bridge.js');
     return fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8') : '';
   });
 
@@ -620,7 +601,7 @@ function setupIpc() {
     try {
       result = await runDownload(localDir);
       if (remoteRoot) {
-        await libraryManager.uploadLocalFolderToRemote(localDir, remoteRoot);
+        await nativeCall('remote:upload', [localDir, remoteRoot]);
       }
     } finally {
       if (remoteRoot) {
@@ -629,7 +610,7 @@ function setupIpc() {
     }
 
     try {
-      await libraryManager.scanAllFolders();
+      await nativeCall('scan-folders', [], 'scan');
       mainWindow?.webContents.send('library:tracks-updated');
       mainWindow?.webContents.send('library:albums-updated');
     } catch (err) {
@@ -699,8 +680,9 @@ const appReadyPromise = components ? components.whenReady() : Promise.resolve();
 app.whenReady()
   .then(() => appReadyPromise)
   .then(async () => {
-    configStore = new ConfigStore();
-    libraryManager = new LibraryManager(configStore);
+    const legacy = ['music-hub', 'sharmanka'].map(name => path.join(app.getPath('appData'), name));
+    configStore = await native.open(app.getPath('userData'), legacy);
+    remoteStorage.configure(configStore.get('library').remote);
 
     setupProtocols();
     await setupSessions();
@@ -712,10 +694,36 @@ app.whenReady()
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
     });
+  }).catch(error => {
+    dialog.showErrorBox('Sharmanka', 'Не удалось запустить приложение. ' + error.message);
+    app.quit();
   });
 
-app.on('will-quit', () => {
-  proxyManager.stopAll();
+// Let the native worker release its Node-API callbacks before Electron exits.
+let shutdown;
+let drained = false;
+app.on('before-quit', event => {
+  if (drained) return;
+  event.preventDefault();
+  if (shutdown) return;
+  mainWindow?.hide();
+  for (const guest of guests) {
+    if (!guest.isDestroyed()) guest.stop();
+  }
+  shutdown = Promise.allSettled([
+    native.close(),
+    ...Array.from(serviceSessions, active => active.cookies.flushStore())
+  ]);
+  const finish = () => {
+    if (drained) return;
+    drained = true;
+    app.quit();
+  };
+  const timer = setTimeout(finish, 3000);
+  shutdown.then(() => {
+    clearTimeout(timer);
+    finish();
+  });
 });
 
 app.on('window-all-closed', () => {

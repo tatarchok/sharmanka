@@ -1,5 +1,13 @@
 // SoundCloud Bridge for Music Hub
-(function() {
+const { contextBridge, ipcRenderer } = require('electron');
+
+if (process.isMainFrame && ['https://soundcloud.com', 'https://www.soundcloud.com'].includes(location.origin)) {
+  const audio = ipcRenderer.sendSync('services:audio-settings');
+  contextBridge.executeInMainWorld({ func: installBridge, args: [audio] });
+  ipcRenderer.send('services:audio-ready');
+}
+
+function installBridge(initialAudio) {
   if (window._musicHubBridgeLoaded) return;
   window._musicHubBridgeLoaded = true;
 
@@ -16,7 +24,7 @@
   let lastState = false;
   let lastRepeatMode = '';
   let lastShuffleState = null;
-  window._currentVolume = typeof window._currentVolume === 'number' ? window._currentVolume : 0.8;
+  window._currentVolume = initialAudio.volume;
 
   const SC_CLEANER_CSS = `
     /* MusicHub SoundCloud Ad & Annoyance Cleaner */
@@ -576,8 +584,8 @@
   // Equalizer Support (10-Band Universal AudioContext + MediaElement Graph)
   const EQ_FREQS = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
   let eqAudioCtx = null;
-  let eqConnectedElements = new WeakSet();
-  let eqConfig = { enabled: true, gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] };
+  const eqConnectedElements = new WeakSet();
+  const eqConfig = { enabled: true, gains: EQ_FREQS.map(() => 0), ...initialAudio.equalizer };
   const contextChains = new WeakMap();
   const allActiveChains = [];
 
@@ -648,45 +656,55 @@
     }
   }
 
-  // SoundCloud's player calls createMediaElementSource() on its own <audio> elements and routes
-  // them to ctx.destination — the connect() hook above already puts our EQ into that graph.
-  // An element can be sourced only once, so if we grabbed it first SoundCloud's call would throw
-  // InvalidStateError and the player would skip every track. Remember what the page sourced itself.
-  const pageSourcedElements = new WeakSet();
-  let creatingOwnSource = false;
-  if (window.AudioContext && AudioContext.prototype.createMediaElementSource) {
-    const rawCreateMediaElementSource = AudioContext.prototype.createMediaElementSource;
-    AudioContext.prototype.createMediaElementSource = function(mediaElement) {
-      if (!creatingOwnSource && mediaElement) pageSourcedElements.add(mediaElement);
-      return rawCreateMediaElementSource.apply(this, arguments);
-    };
+  // The service gets first choice of MediaElementSource (only one is allowed).
+  // Its graph uses the destination hook above. For plain media we attach our
+  // own graph at 'playing'. Keep the native volume at zero until routed.
+  const createSource = AudioContext.prototype.createMediaElementSource;
+  const nativeVolume = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'volume');
+  AudioContext.prototype.createMediaElementSource = function(audio) {
+    const source = createSource.apply(this, arguments);
+    eqConnectedElements.add(audio);
+    registerAudio(audio);
+    return source;
+  };
+
+  function bindVolume(audio) {
+    // Sites restore their own volume asynchronously, sometimes after play().
+    Object.defineProperty(audio, 'volume', {
+      configurable: true,
+      get: nativeVolume.get,
+      set() {
+        nativeVolume.set.call(this, eqConnectedElements.has(this) ? window._currentVolume : 0);
+      }
+    });
   }
 
-  // Fallback for media the page does NOT route through Web Audio. Only called once the element
-  // is actually playing, by which time SoundCloud has already built its own graph for it.
   function connectAudioToEq(audio) {
     if (!audio) return;
-    if (eqConnectedElements.has(audio) || pageSourcedElements.has(audio)) return;
+    if (eqConnectedElements.has(audio)) return;
 
     try {
       initEq();
       if (!eqAudioCtx) return;
       const chain = createEqChainForContext(eqAudioCtx);
       if (!chain) return;
-      creatingOwnSource = true;
-      let sourceNode;
-      try {
-        sourceNode = eqAudioCtx.createMediaElementSource(audio);
-      } finally {
-        creatingOwnSource = false;
-      }
+      const sourceNode = createSource.call(eqAudioCtx, audio);
       rawAudioNodeConnect.call(sourceNode, chain.firstFilter);
       eqConnectedElements.add(audio);
+      audio.volume = window._currentVolume;
       if (eqAudioCtx.state === 'suspended') {
         eqAudioCtx.resume().catch(() => {});
       }
-    } catch (e) {
-      // Element might already be connected by internal player
+    } catch (error) {
+      // A page can also use new MediaElementAudioSourceNode() directly.
+      // Its destination still passes through the filter hook above.
+      if (error.name === 'InvalidStateError') {
+        eqConnectedElements.add(audio);
+        audio.volume = window._currentVolume;
+      } else {
+        audio.pause();
+        console.warn('Cannot connect audio to equalizer:', error);
+      }
     }
   }
 
@@ -729,11 +747,10 @@
 
   function registerAudio(audio) {
     if (!audio) return;
+    if (!audio._mhTracked) bindVolume(audio);
     trackedMedia.add(audio);
 
-    if (typeof window._currentVolume === 'number') {
-      try { audio.volume = window._currentVolume; } catch (e) {}
-    }
+    audio.volume = window._currentVolume;
 
     if (!audio._mhTracked) {
       audio._mhTracked = true;
@@ -741,9 +758,7 @@
       audio.addEventListener('play', () => {
         activeAudioEl = audio;
         lastState = true;
-        if (typeof window._currentVolume === 'number') {
-          try { audio.volume = window._currentVolume; } catch (e) {}
-        }
+        audio.volume = window._currentVolume;
         if (eqAudioCtx && eqAudioCtx.state === 'suspended') {
           eqAudioCtx.resume().catch(() => {});
         }
@@ -813,9 +828,6 @@
   const origPlay = HTMLMediaElement.prototype.play;
   HTMLMediaElement.prototype.play = function() {
     try {
-      if (typeof window._currentVolume === 'number') {
-        this.volume = window._currentVolume;
-      }
       registerAudio(this);
       if (eqAudioCtx && eqAudioCtx.state === 'suspended') {
         eqAudioCtx.resume().catch(() => {});
@@ -837,6 +849,9 @@
   function scanAudios() {
     document.querySelectorAll('audio, video').forEach(registerAudio);
   }
+  document.addEventListener('play', ({ target }) => {
+    if (target instanceof HTMLMediaElement) registerAudio(target);
+  }, true);
   scanAudios();
   const observer = new MutationObserver(scanAudios);
   // When attached from the webview preload the document may not have a root element yet
@@ -981,18 +996,6 @@
           duration: parseTime(totalTimeEl.textContent)
         });
       }
-    }
-
-    // Ensure all audio elements have current volume applied
-    if (typeof window._currentVolume === 'number') {
-      getAllMedia().forEach(el => {
-        if (Math.abs(el.volume - window._currentVolume) > 0.05) {
-          try {
-            el.volume = window._currentVolume;
-            if (window._currentVolume > 0 && el.muted) el.muted = false;
-          } catch(e) {}
-        }
-      });
     }
   }
 
@@ -1521,4 +1524,4 @@
   };
 
   console.log('SoundCloud Bridge successfully attached and ready');
-})();
+}

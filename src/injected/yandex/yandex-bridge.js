@@ -1,5 +1,13 @@
 // Yandex Music Bridge for Music Hub (Universal Hybrid: MediaSession + DOM Layout + externalAPI + Keyboard)
-(function() {
+const { contextBridge, ipcRenderer } = require('electron');
+
+if (process.isMainFrame && ['https://music.yandex.ru', 'https://music.yandex.com'].includes(location.origin)) {
+  const audio = ipcRenderer.sendSync('services:audio-settings');
+  contextBridge.executeInMainWorld({ func: installBridge, args: [audio] });
+  ipcRenderer.send('services:audio-ready');
+}
+
+function installBridge(initialAudio) {
   if (window._musicHubBridgeLoaded) return;
   window._musicHubBridgeLoaded = true;
 
@@ -16,6 +24,7 @@
   let lastState = false;
   let lastRepeatMode = '';
   let lastShuffleState = null;
+  window._currentVolume = initialAudio.volume;
 
   // Intercept navigator.mediaSession.setActionHandler immediately
   const mediaSessionHandlers = {};
@@ -58,8 +67,8 @@
   // Equalizer Support (10-Band Universal AudioContext + MediaElement Graph)
   const EQ_FREQS = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
   let eqAudioCtx = null;
-  let eqConnectedElements = new WeakSet();
-  let eqConfig = { enabled: true, gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] };
+  const eqConnectedElements = new WeakSet();
+  const eqConfig = { enabled: true, gains: EQ_FREQS.map(() => 0), ...initialAudio.equalizer };
   const contextChains = new WeakMap();
   const allActiveChains = [];
 
@@ -130,6 +139,29 @@
     }
   }
 
+  // The service gets first choice of MediaElementSource (only one is allowed).
+  // Its graph uses the destination hook above. For plain media we attach our
+  // own graph at 'playing'. Keep the native volume at zero until routed.
+  const createSource = AudioContext.prototype.createMediaElementSource;
+  const nativeVolume = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'volume');
+  AudioContext.prototype.createMediaElementSource = function(audio) {
+    const source = createSource.apply(this, arguments);
+    eqConnectedElements.add(audio);
+    registerAudio(audio);
+    return source;
+  };
+
+  function bindVolume(audio) {
+    // Sites restore their own volume asynchronously, sometimes after play().
+    Object.defineProperty(audio, 'volume', {
+      configurable: true,
+      get: nativeVolume.get,
+      set() {
+        nativeVolume.set.call(this, eqConnectedElements.has(this) ? window._currentVolume : 0);
+      }
+    });
+  }
+
   function connectAudioToEq(audio) {
     if (!audio) return;
     if (eqConnectedElements.has(audio)) return;
@@ -139,14 +171,23 @@
       if (!eqAudioCtx) return;
       const chain = createEqChainForContext(eqAudioCtx);
       if (!chain) return;
-      const sourceNode = eqAudioCtx.createMediaElementSource(audio);
+      const sourceNode = createSource.call(eqAudioCtx, audio);
       rawAudioNodeConnect.call(sourceNode, chain.firstFilter);
       eqConnectedElements.add(audio);
+      audio.volume = window._currentVolume;
       if (eqAudioCtx.state === 'suspended') {
         eqAudioCtx.resume().catch(() => {});
       }
-    } catch (e) {
-      // Element might already be connected
+    } catch (error) {
+      // A page can also use new MediaElementAudioSourceNode() directly.
+      // Its destination still passes through the filter hook above.
+      if (error.name === 'InvalidStateError') {
+        eqConnectedElements.add(audio);
+        audio.volume = window._currentVolume;
+      } else {
+        audio.pause();
+        console.warn('Cannot connect audio to equalizer:', error);
+      }
     }
   }
 
@@ -165,14 +206,13 @@
     });
   }
 
+  const playingMedia = new Set();
+
   function registerAudio(audio) {
     if (!audio) return;
+    if (!audio._mhTracked) bindVolume(audio);
 
-    if (typeof window._currentVolume === 'number') {
-      try { audio.volume = window._currentVolume; } catch (e) {}
-    }
-
-    connectAudioToEq(audio);
+    audio.volume = window._currentVolume;
 
     if (!audio._mhTracked) {
       audio._mhTracked = true;
@@ -184,24 +224,26 @@
 
       audio.addEventListener('play', () => {
         activeAudioEl = audio;
+        playingMedia.add(audio);
         lastState = true;
-        if (typeof window._currentVolume === 'number') {
-          try { audio.volume = window._currentVolume; } catch (e) {}
-        }
+        audio.volume = window._currentVolume;
         if (eqAudioCtx && eqAudioCtx.state === 'suspended') {
           eqAudioCtx.resume().catch(() => {});
         }
-        connectAudioToEq(audio);
         emit('state', { isPlaying: true });
         extractAndEmitTrack();
       });
 
+      audio.addEventListener('playing', () => connectAudioToEq(audio));
+
       audio.addEventListener('pause', () => {
+        playingMedia.delete(audio);
         lastState = false;
         emit('state', { isPlaying: false });
       });
 
       audio.addEventListener('ended', () => {
+        playingMedia.delete(audio);
         if (window._repeatMode === 'one' || audio.loop) {
           audio.currentTime = 0;
           audio.play().catch(() => {});
@@ -254,9 +296,6 @@
   HTMLMediaElement.prototype.play = function() {
     try {
       if (!this.crossOrigin) this.crossOrigin = 'anonymous';
-      if (typeof window._currentVolume === 'number') {
-        this.volume = window._currentVolume;
-      }
       registerAudio(this);
       if (eqAudioCtx && eqAudioCtx.state === 'suspended') {
         eqAudioCtx.resume().catch(() => {});
@@ -278,9 +317,12 @@
   function scanAudios() {
     document.querySelectorAll('audio, video').forEach(registerAudio);
   }
+  document.addEventListener('play', ({ target }) => {
+    if (target instanceof HTMLMediaElement) registerAudio(target);
+  }, true);
   scanAudios();
   const observer = new MutationObserver(scanAudios);
-  observer.observe(document.documentElement, { childList: true, subtree: true });
+  observer.observe(document, { childList: true, subtree: true });
 
   // Hook externalAPI if present
   function hookExternalApi() {
@@ -1152,6 +1194,7 @@
         try { window.externalAPI.setVolume(clamped); } catch (e) {}
       }
 
+      playingMedia.forEach(el => { el.volume = clamped; });
       document.querySelectorAll('audio, video').forEach(el => {
         try { el.volume = clamped; } catch (e) {}
       });
@@ -1261,10 +1304,8 @@
       if (Array.isArray(config.gains)) {
         eqConfig.gains = config.gains;
       }
-      initEq();
       applyEqGains();
-      document.querySelectorAll('audio, video').forEach(connectAudioToEq);
-      if (activeAudioEl) connectAudioToEq(activeAudioEl);
+      if (activeAudioEl && !activeAudioEl.paused && activeAudioEl.currentTime > 0) connectAudioToEq(activeAudioEl);
     },
 
     getCurrentTrack: function() {
@@ -1287,15 +1328,8 @@
     toggleLike: toggleLike
   };
 
-  // Re-apply volume & repeat continuously
+  // Keep the service's repeat mode in sync.
   setInterval(() => {
-    if (typeof window._currentVolume === 'number') {
-      document.querySelectorAll('audio, video').forEach(el => {
-        if (Math.abs(el.volume - window._currentVolume) > 0.05) {
-          el.volume = window._currentVolume;
-        }
-      });
-    }
     if (window._repeatMode === 'one') {
       document.querySelectorAll('audio, video').forEach(el => {
         if (!el.loop) el.loop = true;
@@ -1472,4 +1506,4 @@
   setInterval(fixFeedTabsAndBackgrounds, 300);
 
   console.log('Yandex Music Bridge successfully attached and ready');
-})();
+}
